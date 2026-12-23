@@ -56,3 +56,14 @@ export function useLook(artwork: string): Look | null | undefined {
   }, [artwork])
   return found?.artwork === artwork ? found.look : undefined
 }
+
+/** Turn the page to these surface and accent hues. */
+export function setHues(room: number, light: number) {
+  const { style } = document.documentElement
+  for (const [name, to] of [['--room-h', room], ['--light-h', light]] as const) {
+    // The short way round, or a turn from red to pink would pass through green.
+    const from = Number(style.getPropertyValue(name)) || to
+    const turn = ((((to - from) % 360) + 540) % 360) - 180
+    style.setProperty(name, String(from + turn))
+  }
+}

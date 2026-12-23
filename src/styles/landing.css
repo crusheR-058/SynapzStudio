@@ -1,0 +1,505 @@
+/* The landing page (Landing.tsx). It shares the player's colours (theme.css) and
+   type, only wider and darker, so that the light from the picture carries it. */
+html:has(.lp) {
+  background: oklch(0.13 0.03 var(--room-h));
+}
+.lp {
+  --side: clamp(20px, 5.5vw, 96px);
+  min-height: 100%;
+  font-size: 18px;
+  line-height: 1.5;
+  overflow-x: clip;
+}
+.lp :where(h1, h2, p, dl, dd, ul, figure) {
+  margin: 0;
+  padding: 0;
+}
+.lp :where(h1, h2) {
+  font-stretch: 125%;
+  font-weight: 680;
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.lp :where(h2) {
+  font-size: clamp(36px, 5.2vw, 84px);
+}
+.lp :where(p) {
+  color: var(--muted-foreground);
+  text-wrap: pretty;
+}
+/* Where the light runs behind small text. */
+.lp section :is(p, figcaption) {
+  text-shadow: 0 0 12px oklch(0.13 0.03 var(--room-h)), 0 0 3px oklch(0.13 0.03 var(--room-h));
+}
+.lp a:not([class]) {
+  color: inherit;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+}
+.lp a:not([class]):hover {
+  text-decoration-color: currentColor;
+}
+.lp section {
+  position: relative;
+  padding-inline: var(--side);
+}
+.lp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 52px;
+  padding: 0 26px;
+  font-size: 17px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* the light and the picture it comes from */
+.lp-threads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 10%, #000 75%, transparent);
+  mask-image: linear-gradient(transparent, #000 10%, #000 75%, transparent);
+}
+.lp-film {
+  position: relative;
+  aspect-ratio: 2.39;
+  background: oklch(0.24 0.06 var(--room-h));
+}
+
+/* ------------------------------------------------------------------- header */
+.lp-top {
+  position: fixed;
+  z-index: 5;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 14px var(--side);
+  font-size: 16px;
+  font-weight: 600;
+}
+.lp-top::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -28px;
+  background: linear-gradient(oklch(0.13 0.03 var(--room-h) / 0.85) 35%, transparent);
+  pointer-events: none;
+}
+.lp-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: auto;
+  color: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  font-stretch: 110%;
+  text-decoration: none;
+}
+.lp-top nav {
+  display: flex;
+  gap: 28px;
+}
+.lp-top .lp-btn {
+  min-height: 42px;
+  padding-inline: 20px;
+  font-size: 15.5px;
+}
+
+/* --------------------------------------------------------------------- hero */
+.lp-hero {
+  display: grid;
+  grid-template: auto 1fr auto auto / minmax(0, 1fr) auto;
+  gap: 0 40px;
+  min-height: max(100svh, 560px);
+  padding-block: 84px 36px;
+}
+.lp-hero .lp-threads {
+  -webkit-mask-image: linear-gradient(#000 45%, transparent 96%);
+  mask-image: linear-gradient(#000 45%, transparent 96%);
+}
+.lp-hero .lp-film {
+  grid-area: 1 / 1 / 2 / 3;
+  justify-self: end;
+  width: min(50vw, 80svh);
+  margin-right: 5vw;
+  animation: lp-fade 0.7s ease both;
+}
+.lp h1 {
+  position: relative;
+  grid-area: 3 / 1 / 4 / 3;
+  font-size: min(7.6vw, 14.5svh);
+  animation: lp-widen 1.7s cubic-bezier(0.2, 0.7, 0.1, 1) both;
+}
+.lp h1 span {
+  white-space: nowrap;
+}
+.lp h1 span:first-child {
+  display: block;
+}
+/* The letters open up as the light reaches them. */
+@keyframes lp-widen {
+  from {
+    font-stretch: 75%;
+  }
+}
+@keyframes lp-fade {
+  from {
+    opacity: 0;
+  }
+}
+.lp-hero__start,
+.lp-pick {
+  position: relative;
+  grid-row: 4;
+  margin-top: clamp(16px, 3.4svh, 34px);
+}
+.lp-hero__start p {
+  max-width: 34em;
+  color: var(--foreground);
+}
+.lp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: clamp(14px, 2.6svh, 26px);
+}
+.lp-pick {
+  align-self: end;
+  width: 372px;
+}
+.lp-pick__play {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
+  align-items: center;
+  width: fit-content;
+  color: inherit;
+  line-height: 1.25;
+  text-decoration: none;
+}
+.lp-pick__play span {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--panel-strong);
+  color: var(--primary);
+  transition: background 0.15s, color 0.15s;
+}
+.lp-pick__play:hover span {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.lp-pick__play i {
+  color: var(--muted-foreground);
+  font-size: 15.5px;
+  font-style: normal;
+}
+.lp-pick__row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 14px;
+}
+.lp-pick__row button {
+  position: relative;
+  aspect-ratio: 1.6;
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  container-type: size;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+.lp-pick__row button:hover,
+.lp-pick__row button[aria-pressed='true'] {
+  opacity: 1;
+}
+.lp-pick__row button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--primary);
+  border-radius: inherit;
+}
+.lp-pick__row img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(var(--zy));
+}
+
+/* ------------------------------------------------------------- listen along */
+.lp-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  row-gap: clamp(48px, 8vh, 96px);
+  padding-block: clamp(110px, 17vh, 190px);
+}
+.lp-pair__text {
+  grid-column: 1 / 3;
+  position: relative;
+}
+.lp-pair__text h2 {
+  max-width: 13em;
+}
+.lp-pair__text p {
+  max-width: 36em;
+  margin-top: 24px;
+}
+.lp-ear {
+  position: relative;
+  width: min(27vw, 440px);
+}
+.lp-ear--1 {
+  margin-left: 4vw;
+}
+.lp-ear--2 {
+  justify-self: end;
+  margin-right: 4vw;
+}
+.lp-ear figcaption {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  padding-top: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.lp-ear figcaption i {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--primary);
+  transform-origin: left;
+  transition: transform 1s linear;
+}
+.lp-pair__note {
+  grid-column: 1 / 3;
+  position: relative;
+  font-size: 16px;
+}
+
+/* ------------------------------------------------------------------- lyrics */
+.lp-words {
+  display: grid;
+  gap: clamp(28px, 5vh, 52px);
+  padding-block: clamp(70px, 12vh, 140px);
+}
+.lp-words > * {
+  color: var(--foreground);
+  font-size: clamp(32px, 4.6vw, 74px);
+  font-stretch: 100%;
+  font-weight: 640;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  max-width: 17em;
+}
+.lp-words small {
+  display: block;
+  margin-top: 6px;
+  color: var(--primary);
+  font-size: 0.5em;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .lp-words > * {
+      animation: lp-sung linear both;
+      animation-timeline: view();
+      animation-range: cover 22% cover 82%;
+    }
+  }
+}
+@keyframes lp-sung {
+  0%,
+  100% {
+    opacity: 0.32;
+  }
+  38%,
+  62% {
+    opacity: 1;
+  }
+}
+
+/* --------------------------------------------------------------- everything */
+.lp-more {
+  padding-block: clamp(70px, 12vh, 140px);
+}
+.lp-more dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 44px clamp(28px, 5vw, 80px);
+  margin-top: clamp(40px, 7vh, 72px);
+}
+.lp-more dt {
+  font-size: 22px;
+  font-weight: 680;
+  font-stretch: 110%;
+}
+.lp-more dd {
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------------ the end */
+.lp-last {
+  display: grid;
+  justify-items: center;
+  padding-block: clamp(90px, 15vh, 170px) 80px;
+  text-align: center;
+}
+.lp-last > * {
+  position: relative;
+}
+.lp-last > .lp-threads {
+  position: absolute;
+}
+.lp-last .lp-film {
+  width: min(34vw, 520px);
+}
+.lp-last h2 {
+  margin-block: clamp(48px, 9vh, 96px) 30px;
+}
+.lp-last ul {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px clamp(28px, 5vw, 80px);
+  width: 100%;
+  margin-top: clamp(64px, 11vh, 120px);
+  list-style: none;
+  text-align: left;
+}
+.lp-last li {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+.lp-last li b {
+  font-size: 22px;
+  font-weight: 680;
+  font-stretch: 110%;
+}
+.lp-last li span {
+  color: var(--muted-foreground);
+}
+.lp .lp-last li a {
+  justify-self: start;
+  margin-top: 6px;
+  color: var(--primary);
+  font-weight: 650;
+  text-decoration-color: currentColor;
+}
+.lp .lp-last li a:hover {
+  color: var(--primary-hover);
+}
+.lp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 28px var(--side) 36px;
+  color: var(--muted-foreground);
+  font-size: 15.5px;
+}
+.lp-foot span {
+  margin-right: auto;
+}
+
+/* Threads.tsx turns the light to run downwards under the same condition. */
+@media (max-width: 760px), (max-aspect-ratio: 1) {
+  .lp {
+    font-size: 17px;
+  }
+  .lp-top nav {
+    display: none;
+  }
+  .lp-hero {
+    grid-template: auto minmax(7svh, 1fr) auto auto auto / minmax(0, 1fr);
+    padding-block: 104px 40px;
+  }
+  .lp-hero .lp-threads {
+    -webkit-mask-image: linear-gradient(#000 50%, transparent 85%);
+    mask-image: linear-gradient(#000 50%, transparent 85%);
+  }
+  .lp-hero .lp-film {
+    grid-area: 1 / 1;
+    justify-self: center;
+    width: 76vw;
+    margin: 0;
+  }
+  .lp h1 {
+    grid-area: 3 / 1;
+    font-size: min(13.4vw, 76px);
+  }
+  .lp h1 span {
+    display: block;
+  }
+  .lp-actions .lp-btn {
+    flex: 1 1 auto;
+    padding-inline: 16px;
+    font-size: 16px;
+  }
+  .lp-pick {
+    grid-row: 5;
+    width: auto;
+    margin-top: 40px;
+  }
+  .lp-pair {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    row-gap: 0;
+  }
+  .lp-pair__text,
+  .lp-pair__note {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .lp-ear {
+    width: 72vw;
+    margin: 56px 0 0;
+  }
+  .lp-ear--2 {
+    justify-self: center;
+    margin-top: 130px;
+  }
+  .lp-pair__note {
+    margin-top: 48px;
+  }
+  .lp-more dl,
+  .lp-last ul {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .lp-last .lp-film {
+    width: 72vw;
+  }
+  .lp-last .lp-threads {
+    -webkit-mask-image: linear-gradient(transparent, #000 10%, #000 30%, transparent 58%);
+    mask-image: linear-gradient(transparent, #000 10%, #000 30%, transparent 58%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.lp) {
+    scroll-behavior: smooth;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp h1,
+  .lp-hero .lp-film {
+    animation: none;
+  }
+}

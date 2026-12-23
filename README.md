@@ -11,6 +11,10 @@ macOS, and as an Android app. Unlike a mockup, it plays **real, full-length song
 Listening needs no account. Signing in with Google is optional and adds cloud sync —
 likes, playlists and history across devices — plus friends and Listen Along.
 
+On the website, `/` is the landing page for a browser that has never opened the player,
+and the player for everyone else. `/welcome` always shows the landing page and `/app`
+always opens the player ([`src/lib/entry.ts`](src/lib/entry.ts)).
+
 Two sources power playback:
 
 - **Audius** (default, no setup) — a free, legal decentralized network with

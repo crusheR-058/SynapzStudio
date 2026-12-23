@@ -9,6 +9,14 @@
       "destination": "/privacy.html"
     },
     {
+      "source": "/app",
+      "destination": "/"
+    },
+    {
+      "source": "/welcome",
+      "destination": "/"
+    },
+    {
       "source": "/yt/:path*",
       "destination": "/api/yt/:path*"
     },

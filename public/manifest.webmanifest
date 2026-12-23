@@ -2,7 +2,7 @@
   "name": "Synapz Music",
   "short_name": "Synapz",
   "description": "Stream millions of songs, Bollywood, and podcasts — free.",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

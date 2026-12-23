@@ -75,7 +75,21 @@ export function openInDesktopApp(code: string): void {
 
 export const onAndroid = () => navigator.userAgent.includes('Android')
 
+/** The system of this phone or computer, if we have an app for it. */
+export function device(): 'Android' | 'Windows' | 'Mac' | '' {
+  const ua = navigator.userAgent
+  if (onAndroid()) return 'Android'
+  if (ua.includes('Windows')) return 'Windows'
+  // An iPad also calls itself a Mac, but has a touch screen.
+  return ua.includes('Macintosh') && !navigator.maxTouchPoints ? 'Mac' : ''
+}
+
+const RELEASES = 'https://github.com/crusheR-058/SynapzStudio/releases'
+
 /** Where to send someone who doesn't have the app yet: an Android phone gets the app itself. */
-export const downloadUrl = () =>
-  'https://github.com/crusheR-058/SynapzStudio/releases/latest' +
-  (onAndroid() ? '/download/Synapz-Music.apk' : '')
+export function downloadUrl(os = device()): string {
+  if (os === 'Android') return `${RELEASES}/latest/download/Synapz-Music.apk`
+  // shortcut: v1.6.0 came out without a Mac app; drop this line once a release has one.
+  if (os === 'Mac') return `${RELEASES}/tag/v1.5.0`
+  return `${RELEASES}/latest`
+}

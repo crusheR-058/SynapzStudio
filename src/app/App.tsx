@@ -116,7 +116,7 @@ import { useIndianCatalog } from '../lib/indianCatalog'
 import { peekRoom, webOrigin, type RoomPreview } from '../lib/listen'
 import { clearTrackRefFromUrl, resolveTrackRef, watchTrackLinks } from '../lib/tracklink'
 import { canStartRadio } from '../lib/recommend'
-import { cropFor, frameUrl, isMissing, readImage, sceneAt, useLook } from '../lib/look'
+import { cropFor, frameUrl, isMissing, readImage, sceneAt, setHues, useLook } from '../lib/look'
 import { songName } from '../lib/songname'
 import {
   clearInviteFromUrl,
@@ -144,7 +144,7 @@ import {
 
 const isCoarsePointer = () => window.matchMedia?.('(hover: none) and (pointer: coarse)').matches
 
-function fmtTime(sec: number): string {
+export function fmtTime(sec: number): string {
   if (!sec || !Number.isFinite(sec)) return '0:00'
   const m = Math.floor(sec / 60)
   const s = Math.floor(sec % 60)
@@ -704,13 +704,7 @@ function SongLight() {
   const { room, light } = hues?.[scene - 1] ?? hues?.[0] ?? {}
   useEffect(() => {
     if (room === undefined || light === undefined) return
-    const { style } = document.documentElement
-    for (const [name, to] of [['--room-h', room], ['--light-h', light]] as const) {
-      // The short way round, or a turn from red to pink would pass through green.
-      const from = Number(style.getPropertyValue(name)) || to
-      const turn = ((((to - from) % 360) + 540) % 360) - 180
-      style.setProperty(name, String(from + turn))
-    }
+    setHues(room, light)
   }, [room, light])
   return null
 }
