@@ -110,6 +110,7 @@ create policy "playlists_all_own" on public.playlists
 -- Shared playlists are read through get_shared_playlist() below. This policy used
 -- to do it, and let anyone list every shared playlist along with its owner's id.
 drop policy if exists "playlists_select_shared" on public.playlists;
+drop policy if exists "playlists_select_public" on public.playlists; -- a copy of it
 
 create index if not exists playlists_user on public.playlists (user_id, updated_at desc);
 
@@ -131,6 +132,7 @@ alter table public.playlist_tracks enable row level security;
 drop policy if exists "playlist_tracks_all_own" on public.playlist_tracks;
 drop policy if exists "playlist_tracks_select_shared" on public.playlist_tracks;
 drop policy if exists "playlist_tracks_insert_collab" on public.playlist_tracks;
+drop policy if exists "playlist_tracks_delete_collab" on public.playlist_tracks;
 
 -- A row belongs to whoever added it AND to the playlist's owner, who sees and
 -- can remove what collaborators add.
