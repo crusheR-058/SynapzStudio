@@ -1,6 +1,8 @@
 // The page is served from http://localhost, so to Tauri it is a remote page. Such
 // a page may call only the commands listed here and allowed in capabilities/.
 fn main() {
+    // The version comes from there, and Tauri only watches its own config file.
+    println!("cargo:rerun-if-changed=../package.json");
     let commands = tauri_build::AppManifest::new().commands(&[
         "clear_presence",
         "discord_status",
