@@ -1,10 +1,10 @@
-// Rasterize the Synapz SVG logo into the app-icon set electron-builder needs:
-//   build/icon.png  (1024²) — Linux + source of truth
-//   build/icon.ico          — Windows installer + exe
-//   build/icon.icns         — macOS .app / .dmg
+// Rasterize the Synapz SVG logo into the icons the desktop app is built with, all
+// under src-tauri/icons and committed. Run `npm run icons` after changing the logo.
+//   icon.png  (1024²) — source of truth
+//   icon.ico          — Windows installer + exe
+//   icon.icns         — macOS .app / .dmg
 // …plus the 16² transport glyphs for the Windows taskbar thumbnail toolbar:
-//   electron/thumbar/{prev,play,pause,next}.png
-// Run via `npm run icons` (also wired into the dist scripts).
+//   thumbar/{prev,play,pause,next}.png
 
 import sharp from 'sharp'
 import png2icons from 'png2icons'
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const buildDir = path.join(root, 'build')
+const buildDir = path.join(root, 'src-tauri', 'icons')
 mkdirSync(buildDir, { recursive: true })
 
 const svg = readFileSync(path.join(root, 'public', 'icon.svg'))
@@ -28,15 +28,14 @@ writeFileSync(path.join(buildDir, 'icon.png'), png)
 writeFileSync(path.join(buildDir, 'icon.ico'), png2icons.createICO(png, png2icons.BICUBIC, 0, false))
 writeFileSync(path.join(buildDir, 'icon.icns'), png2icons.createICNS(png, png2icons.BICUBIC, 0))
 
-console.log('✓ wrote build/icon.png, build/icon.ico, build/icon.icns')
+console.log('✓ wrote src-tauri/icons/icon.{png,ico,icns}')
 
 // --- taskbar thumbnail toolbar glyphs -----------------------------------
 // Windows draws these at 16² on the flyout under the taskbar preview, on a
 // themed (usually dark) background — so they're flat white with an alpha
-// channel and let the OS supply the contrast. They live under electron/ because
-// that's what the electron-builder `files` globs ship.
+// channel and let the OS supply the contrast.
 
-const thumbarDir = path.join(root, 'electron', 'thumbar')
+const thumbarDir = path.join(buildDir, 'thumbar')
 mkdirSync(thumbarDir, { recursive: true })
 
 const GLYPHS = {
@@ -58,18 +57,16 @@ for (const [name, shapes] of Object.entries(GLYPHS)) {
   writeFileSync(path.join(thumbarDir, `${name}.png`), buf)
 }
 
-console.log(`✓ wrote electron/thumbar/{${Object.keys(GLYPHS).join(',')}}.png`)
+console.log(`✓ wrote src-tauri/icons/thumbar/{${Object.keys(GLYPHS).join(',')}}.png`)
 
 // --- tray icon ----------------------------------------------------------
-// Lives under electron/ for the same reason as the thumbar glyphs: it has to be
-// inside what electron-builder ships. build/icon.png is not.
-await sharp(png).resize(32, 32).png().toFile(path.join(root, 'electron', 'tray.png'))
-console.log('✓ wrote electron/tray.png')
+await sharp(png).resize(32, 32).png().toFile(path.join(buildDir, 'tray.png'))
+console.log('✓ wrote src-tauri/icons/tray.png')
 
 // --- installable web app (PWA) icons ------------------------------------
 // The manifest used to list only the SVG. Chrome wants a 192 and a 512 PNG
 // before it will offer "Install", and iOS ignores SVG touch icons entirely.
-// These are committed (unlike build/), because the web build has to serve them.
+// These are committed, because the web build has to serve them.
 const publicDir = path.join(root, 'public')
 for (const size of [192, 512]) {
   await sharp(png).resize(size, size).png().toFile(path.join(publicDir, `icon-${size}.png`))

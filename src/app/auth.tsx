@@ -38,7 +38,7 @@ interface AuthValue {
 
 const AuthContext = createContext<AuthValue | null>(null)
 
-// Desktop shell bridge (present only inside the Electron app).
+// Desktop shell bridge (present only inside the desktop app).
 interface DesktopBridge {
   isDesktop?: boolean
   openOAuth?: (url: string) => void
@@ -49,7 +49,7 @@ const desktop = (): DesktopBridge | undefined =>
   (window as unknown as { synapz?: DesktopBridge }).synapz
 
 // Complete a Supabase session from an OAuth deep-link callback URL (?code=).
-// Used by the desktop (Electron) synapz:// deep-link flow. Any page can open such
+// Used by the desktop synapz:// deep-link flow. Any page can open such
 // a link, so tokens in one are never taken: a code only works with the verifier
 // this window stored when it started the sign-in.
 async function completeOAuth(sb: SupabaseClient, callbackUrl: string) {

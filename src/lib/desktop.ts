@@ -1,8 +1,10 @@
 // Renderer-side bridge to the desktop-only extras: tray, global hotkeys, the
-// mini-player window and the local music folder scan (see electron/tray.cjs,
-// electron/mini.cjs and electron/local-files.cjs).
+// mini-player window and the local music folder scan (see tray.rs, mini.rs and
+// local.rs in src-tauri/src).
 //
 // Like the other bridges, every function is a no-op on the plain web build.
+
+import { liveUrl } from './live'
 
 export interface DesktopPrefs {
   /** Closing the window keeps Synapz playing in the tray instead of quitting. */
@@ -72,6 +74,16 @@ export const GLOBAL_SHORTCUTS: { keys: string; action: string }[] = [
 
 export function toggleMiniPlayer(): void {
   bridge()?.toggleMiniPlayer?.()
+}
+
+/**
+ * Where to play `url` from. Music on this computer comes from the app's own server,
+ * and a station needs help in the app and in Edge (see live.ts).
+ */
+export function sourceUrl(url: string): string {
+  const station = /^https:\/\/ice\d*\.somafm\.com\//.test(url)
+  if (station && (bridge()?.isDesktop || navigator.userAgent.includes('Edg/'))) return liveUrl(url)
+  return url.replace(/^synapz-file:\/\/track\//, '/api/local/')
 }
 
 export const canScanLocal = () => !!bridge()?.localScan

@@ -1,7 +1,7 @@
 // Installable web app: service-worker registration and the install prompt.
 //
 // Web build only. The desktop app is served from http://localhost by its own
-// bundled backend and updates through electron-updater — a service worker there
+// bundled backend and updates itself — a service worker there
 // would just be a second, competing cache of the UI.
 
 import { useEffect, useState } from 'react'

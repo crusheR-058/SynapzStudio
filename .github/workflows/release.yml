@@ -1,4 +1,4 @@
-name: Release desktop app
+name: Release the desktop and Android apps
 
 # Cut a release by pushing a version tag that matches package.json, e.g.:
 #   npm version 1.0.0 && git push origin main v1.0.0
@@ -6,16 +6,16 @@ name: Release desktop app
 # "Use workflow from".
 #
 # Shape: `draft` checks the tag and settings and opens ONE draft release, the
-# matrix jobs build the Windows (.exe) and macOS (.dmg) installers and
-# upload straight into it, and `publish` flips it visible once every build has
-# landed. Opening the release up front is what stops the parallel matrix jobs from
-# racing to create it and splitting the assets across duplicate drafts.
+# build jobs make the Windows (.exe), macOS (.dmg) and Android (.apk) apps and
+# upload straight into it, and `publish` adds the files installed apps update from
+# and flips the release visible once every build has landed. Opening the release up
+# front is what stops the parallel jobs from racing to create it and splitting the
+# assets across duplicate drafts.
 #
-# Installers deliberately do NOT go through actions/upload-artifact. A release
-# is ~440MB of installers across the two runners, and artifact storage on the
-# free tier is 500MB — so the round-trip filled the quota and then failed EVERY
-# subsequent release at the upload step, long after the builds themselves had
-# succeeded. Uploading to the release directly has no such cap.
+# Installers deliberately do NOT go through actions/upload-artifact: artifact
+# storage on the free tier is 500MB, and filling it once failed EVERY subsequent
+# release at the upload step, long after the builds themselves had succeeded.
+# Uploading to the release directly has no such cap.
 on:
   push:
     tags: ['v*']
@@ -23,6 +23,10 @@ on:
 
 permissions:
   contents: write # let the jobs create and populate the GitHub Release
+
+env:
+  TAG: ${{ github.ref_name }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   # Open the release as a draft so users never see a half-populated one, and so
@@ -36,12 +40,15 @@ jobs:
       # publish a release called "main". Installed apps compare against the
       # version in package.json, so a tag ahead of it would update nobody. And an
       # unset variable builds an app without sign-in, which every install would
-      # then update to.
+      # then update to. Without its key an update is refused by the installed apps,
+      # and an Android app signed with another key can't replace the one people have.
       - name: Check the tag and settings
         env:
-          TAG: ${{ github.ref_name }}
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           want="v$(node -p "require('./package.json').version")"
           if [ "$GITHUB_REF_TYPE" != tag ] || [ "$TAG" != "$want" ]; then
@@ -52,52 +59,65 @@ jobs:
             echo "::error::set the VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY repository variables"
             exit 1
           fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::set the TAURI_SIGNING_PRIVATE_KEY, ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD repository secrets"
+            exit 1
+          fi
 
       - name: Open the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
         run: |
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG already exists — reusing it"
             exit 0
           fi
-          gh release create "$TAG" --repo "$REPO" --draft \
+          gh release create "$TAG" --draft \
             --title "Synapz Music $TAG" \
-            --notes "Synapz Music desktop app $TAG.
+            --notes "Synapz Music $TAG for computers and Android phones.
 
           **Downloads**
           - **Windows:** \`Synapz-Music-Setup-*.exe\`
-          - **macOS — Apple Silicon (M1/M2/M3):** \`Synapz-Music-*-arm64.dmg\`
+          - **Android:** \`Synapz-Music.apk\`
+          - **macOS — Apple Silicon (M1 and later):** \`Synapz-Music-*-arm64.dmg\`
           - **macOS — Intel:** \`Synapz-Music-*-x64.dmg\`
 
-          **Opening it (builds are unsigned):**
+          The other files are what installed apps update themselves from.
+
+          **Opening it:**
           - **Windows:** SmartScreen → *More info* → *Run anyway*.
+          - **Android:** open the file, allow your browser to install apps when asked, then *Install*. Newer versions install over the old one and keep your music.
           - **macOS:** the app is ad-hoc signed, so **right-click the app → Open → Open**. If macOS still says it's \"damaged\", open Terminal and run \`xattr -cr \"/Applications/Synapz Music.app\"\`, then open it."
 
-  build:
+  desktop:
     needs: draft
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            eb_args: --win
-            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
-            ytdlp_out: bin/yt-dlp.exe
+            target: x86_64-pc-windows-msvc
+            ytdlp: yt-dlp.exe
           - os: macos-latest
-            # Build BOTH Apple Silicon (arm64) and Intel (x64) .dmgs.
-            eb_args: --mac --arm64 --x64
-            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
-            ytdlp_out: bin/yt-dlp
+            target: aarch64-apple-darwin
+            arch: arm64
+            ytdlp: yt-dlp_macos
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            arch: x64
+            ytdlp: yt-dlp_macos
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - run: rustup update stable --no-self-update && rustup target add ${{ matrix.target }}
 
       - run: npm ci
 
@@ -106,52 +126,64 @@ jobs:
       # yt-dlp is gitignored, so fetch the right per-OS binary into bin/ — it's
       # copied into the app's resources (powers the keyless YouTube/Bollywood search).
       - name: Fetch yt-dlp
-        shell: bash
         run: |
           mkdir -p bin
-          curl --fail --location --retry 5 "${{ matrix.ytdlp_url }}" -o "${{ matrix.ytdlp_out }}"
-          chmod +x "${{ matrix.ytdlp_out }}" || true
+          out=bin/yt-dlp
+          [ "$RUNNER_OS" = Windows ] && out=bin/yt-dlp.exe
+          curl --fail --location --retry 5 -o "$out" \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${{ matrix.ytdlp }}"
+          chmod +x "$out"
           # Run it, so anything that isn't a working yt-dlp stops the release here.
-          "${{ matrix.ytdlp_out }}" --version
+          "$out" --version
 
-      # Code signing is DORMANT until you add the matching repo secrets. Crucially
-      # we set CSC_LINK ONLY when a cert is actually present — an EMPTY CSC_LINK
-      # makes electron-builder try to read a cert file and fail ("not a file").
-      # With no secrets set, both platforms build UNSIGNED (current behaviour).
+      # The app's own tests, on the systems that can run what they build.
+      - name: Test the shell
+        if: matrix.arch != 'x64'
+        working-directory: src-tauri
+        run: |
+          mkdir -p ../dist
+          cargo test --target ${{ matrix.target }}
+
+      # Code signing is DORMANT until you add the matching repo secrets; without
+      # them Windows builds unsigned and macOS ad-hoc signed.
       #   Windows: WIN_CSC_LINK (base64 .pfx) + WIN_CSC_KEY_PASSWORD
       #   macOS:   MAC_CSC_LINK (base64 Developer-ID .p12) + MAC_CSC_KEY_PASSWORD
-      #   macOS notarize: APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID
-      - name: Configure code signing
-        shell: bash
+      - name: Configure Windows signing
+        if: runner.os == 'Windows'
+        shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CSC_LINK) { exit 0 }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:WIN_CSC_LINK))
+          $password = ConvertTo-SecureString $env:WIN_CSC_KEY_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate "$env:RUNNER_TEMP\cert.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          @{ bundle = @{ windows = @{
+            certificateThumbprint = $cert.Thumbprint
+            digestAlgorithm = 'sha256'
+            timestampUrl = 'http://timestamp.digicert.com'
+          } } } | ConvertTo-Json -Depth 5 | Set-Content signing.json
+          'SIGNING=--config signing.json' >> $env:GITHUB_ENV
+
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ "${{ matrix.os }}" = "windows-latest" ] && [ -n "$WIN_CSC_LINK" ]; then
-            echo "CSC_LINK=$WIN_CSC_LINK" >> "$GITHUB_ENV"
-            echo "CSC_KEY_PASSWORD=$WIN_CSC_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "signing: windows (cert provided)"
-          elif [ "${{ matrix.os }}" = "macos-latest" ] && [ -n "$MAC_CSC_LINK" ]; then
-            echo "CSC_LINK=$MAC_CSC_LINK" >> "$GITHUB_ENV"
-            echo "CSC_KEY_PASSWORD=$MAC_CSC_KEY_PASSWORD" >> "$GITHUB_ENV"
-            [ -n "$APPLE_ID" ] && echo "APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
-            [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD" >> "$GITHUB_ENV"
-            [ -n "$APPLE_TEAM_ID" ] && echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
-            echo "signing: macos (cert provided)"
-          else
-            # No cert for this OS — force unsigned so macOS doesn't hunt for an identity.
-            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "signing: none (unsigned build)"
-          fi
+          [ -n "$MAC_CSC_LINK" ] || exit 0
+          {
+            echo "APPLE_CERTIFICATE=$MAC_CSC_LINK"
+            echo "APPLE_CERTIFICATE_PASSWORD=$MAC_CSC_KEY_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=Developer ID Application"
+          } >> "$GITHUB_ENV"
 
-      - name: Build installer (no publish)
-        shell: bash
+      - name: Build the installer
         env:
+          # Installed apps only accept an update signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
           # Optional: one-click Last.fm for everyone on this build. Empty is fine
           # — listeners can enter their own key in Settings.
           VITE_LASTFM_API_KEY: ${{ vars.VITE_LASTFM_API_KEY }}
@@ -164,63 +196,81 @@ jobs:
           # The key is HTTP-referrer-restricted, so it only works from allowed
           # origins — add http://localhost:8787/* to the key's referrers.
           VITE_YOUTUBE_API_KEY: ${{ vars.VITE_YOUTUBE_API_KEY }}
-        run: |
-          npm run icons
-          npm run build
-          args="${{ matrix.eb_args }}"
-          # A Mac installs updates from a .zip, but only a signed one. Offered an
-          # unsigned one it says "Restart now" and then never updates.
-          if [ "${{ matrix.os }}" = "macos-latest" ] && [ -n "$CSC_LINK" ]; then
-            args="--mac dmg zip --arm64 --x64"
-          fi
-          npx electron-builder $args --publish never
+        run: npx tauri build --target ${{ matrix.target }} $SIGNING
 
-      # Straight into the draft release — no artifact round-trip. latest.yml /
-      # latest-mac.yml matter as much as the installers: they're the manifest
-      # electron-updater reads to decide an update exists, so a release missing
-      # them is invisible to every already-installed copy of the app.
-      - name: Upload installers to the release
-        shell: bash
+      # Under names without spaces: GitHub rewrites a space in an asset's name to a
+      # dot, and the update files would then point at nothing.
+      - name: Upload the installer to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
         run: |
-          shopt -s nullglob
-          files=()
-          # The .zip is what a Mac updates itself from; the .dmg is for people.
-          for f in release/*.exe release/*.dmg release/*.zip release/*.yml release/*.blockmap; do
-            base="$(basename "$f")"
-            # builder-debug.yml is electron-builder's own scratch output.
-            [ "$base" = "builder-debug.yml" ] && continue
-            # Upload under the SPACE-FREE name. GitHub rewrites spaces in asset
-            # names to dots, while electron-builder writes its own "safe" name
-            # (spaces to dashes) into latest.yml as the download URL. Uploading
-            # the raw "Synapz Music Setup X.exe" therefore lands an asset that
-            # the manifest cannot address, and every auto-update 404s at the
-            # download step -- after correctly detecting the new version.
-            safe="${base// /-}"
-            if [ "$base" != "$safe" ]; then
-              mv "$f" "release/$safe"
-              f="release/$safe"
-            fi
-            files+=("$f")
-          done
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::no installers were produced"
-            exit 1
+          mkdir out
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          name="Synapz-Music"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$bundle"/nsis/*-setup.exe "out/$name-Setup-${TAG#v}.exe"
+            cp "$bundle"/nsis/*-setup.exe.sig "out/$name-Setup-${TAG#v}.exe.sig"
+          else
+            # The .app.tar.gz is what a Mac updates itself from; the .dmg is for people.
+            cp "$bundle"/dmg/*.dmg "out/$name-${TAG#v}-${{ matrix.arch }}.dmg"
+            cp "$bundle"/macos/*.app.tar.gz "out/$name-${TAG#v}-${{ matrix.arch }}.app.tar.gz"
+            cp "$bundle"/macos/*.app.tar.gz.sig "out/$name-${TAG#v}-${{ matrix.arch }}.app.tar.gz.sig"
           fi
-          printf 'uploading %s\n' "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
+          gh release upload "$TAG" out/* --clobber
 
-  # Every installer is in place — make the release visible.
-  publish:
-    needs: build
+  android:
+    needs: draft
     runs-on: ubuntu-latest
     steps:
-      - name: Publish the release
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+        working-directory: mobile
+
+      - name: Build the app
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_API_BASE: https://synapz-music.vercel.app
+          EXPO_PUBLIC_WEB_ORIGIN: https://synapz-music.vercel.app
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.jks"
+          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/android.jks" npm run apk
+
+      - name: Upload the app to the release
+        working-directory: mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
-        run: gh release edit "$TAG" --repo "$REPO" --draft=false
+        run: gh release upload "$TAG" Synapz-Music.apk --clobber
+
+  # Every build is in place — add the update files and make the release visible.
+  publish:
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # As important as the installers: without them no installed app ever learns
+      # that this version exists.
+      - name: Write the update files
+        run: |
+          gh release download "$TAG" --dir out
+          node scripts/update-feeds.mjs out
+          gh release upload "$TAG" out/latest.json out/latest.yml out/latest-mac.yml --clobber
+
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false

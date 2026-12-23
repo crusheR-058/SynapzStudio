@@ -14,7 +14,7 @@
 // session key they grant by approving the app on last.fm.
 //
 // Connecting is the desktop-style flow, which needs no callback URL and so
-// works identically in the browser and in Electron:
+// works identically in the browser and in the desktop app:
 //   auth.getToken  ->  the user approves at last.fm/api/auth  ->  auth.getSession
 //
 // Everything is best-effort. A failed scrobble is dropped, never retried into

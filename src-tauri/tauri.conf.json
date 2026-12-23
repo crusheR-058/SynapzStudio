@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Synapz Music",
+  "mainBinaryName": "Synapz Music",
+  "version": "../package.json",
+  "identifier": "com.synapz.music",
+  "build": {
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "app", "dmg"],
+    "category": "Music",
+    "publisher": "crusheR-058",
+    "createUpdaterArtifacts": true,
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": { "../bin/": "bin/" },
+    "macOS": { "signingIdentity": "-" },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["synapz"] } },
+    "updater": {
+      "endpoints": [
+        "https://github.com/crusheR-058/SynapzStudio/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU3MURFQkRDN0VBMkFDRTcKUldUbnJLSiszT3NkVi84b2F1QXMxQ1NsZnN5NGp1NXRPRkxma0tKb2VNemdKakhzc0F6dXE5YW8K"
+    }
+  }
+}

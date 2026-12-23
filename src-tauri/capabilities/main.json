@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the app's own page may ask of the shell",
+  "windows": ["main"],
+  "remote": { "urls": ["http://localhost:8787", "http://localhost:8788"] },
+  "permissions": [
+    "allow-clear-presence",
+    "allow-discord-status",
+    "allow-link-listening",
+    "allow-local-add-folder",
+    "allow-local-remove-folder",
+    "allow-local-scan",
+    "allow-open-oauth",
+    "allow-restart-to-update",
+    "allow-set-desktop-prefs",
+    "allow-set-now-playing",
+    "allow-set-player-rect",
+    "allow-set-presence",
+    "allow-take-link",
+    "allow-toggle-mini",
+    "allow-update-status"
+  ]
+}

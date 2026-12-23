@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
-import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // Load .env locally so SPOTIFY_CLIENT_ID/SECRET are available to this dev
 // server. Node 20.6+/24 built-in — no dotenv dependency.
@@ -16,20 +15,14 @@ try {
 import { importSpotify, SpotifyError } from '../lib/spotify.mjs'
 
 /**
- * Synapz LOCAL backend — Spotify playlist import (shared with the Vercel
+ * Backend for `npm run dev` — Spotify playlist import (shared with the Vercel
  * function via lib/spotify.mjs) plus the keyless YouTube search via yt-dlp
  * (which only runs locally — on Vercel the frontend uses the YouTube Data API
- * instead).
+ * instead). The desktop app has the same routes in Rust (src-tauri/src/server.rs).
  */
 
 const PORT = process.env.PORT || 8787
-const ROOT = process.cwd()
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-// Packaged desktop builds set YTDLP_PATH to the bundled binary; otherwise use
-// the repo's bin/ (relative to cwd, as before).
-const YTDLP =
-  process.env.YTDLP_PATH ||
-  path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
+const YTDLP = path.resolve('bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
 
 // yt-dlp.exe unpacks itself and starts a second process that does the work.
 // Killing only the first leaves that one running.
@@ -191,38 +184,7 @@ app.get('/yt/mix', async (req, res) => {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, runtime: 'local' }))
 
-// Serve the built frontend when it exists (desktop app / production), so the UI
-// and the /api + /yt routes are same-origin on one localhost port. This is a
-// no-op during `npm run dev`, where Vite serves the UI on :5173 and proxies here.
-const DIST = path.join(__dirname, '..', 'dist')
-if (fs.existsSync(path.join(DIST, 'index.html'))) {
-  app.use(express.static(DIST))
-  // SPA fallback: hand any non-API GET to index.html (client-side routing).
-  app.use((req, res, next) => {
-    if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/yt'))
-      return next()
-    res.sendFile(path.join(DIST, 'index.html'))
-  })
-}
-
-export function startBackend(port = PORT) {
-  return new Promise((resolve, reject) => {
-    // Loopback only: nothing else on the network may reach this server.
-    const server = app.listen(port, '127.0.0.1', () => {
-      console.log(`[synapz-api] listening on http://localhost:${port}`)
-      resolve(server)
-    })
-    server.once('error', reject) // e.g. the port is taken
-  })
-}
-
-// Start listening when run directly (`node server/index.mjs`, `npm run dev:api`),
-// but NOT when imported (the Electron main process calls startBackend itself).
-// argv holds the path as typed, import.meta.url the real one, so links are
-// resolved first. In Electron argv[1] can be a synapz:// link, not a file.
-const script = process.argv[1]
-const invokedDirectly =
-  script &&
-  fs.existsSync(script) &&
-  pathToFileURL(fs.realpathSync(script)).href === import.meta.url
-if (invokedDirectly) startBackend()
+// Loopback only: nothing else on the network may reach this server.
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`[synapz-api] listening on http://localhost:${PORT}`)
+})

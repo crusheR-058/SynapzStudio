@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "What the mini player window may ask of the shell",
+  "windows": ["mini"],
+  "remote": { "urls": ["http://localhost:8787", "http://localhost:8788"] },
+  "permissions": [
+    "allow-mini-close",
+    "allow-mini-control",
+    "allow-mini-drag",
+    "allow-mini-expand",
+    "allow-mini-state"
+  ]
+}

@@ -22,9 +22,7 @@
         font: 13px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
         user-select: none;
       }
-      /* The whole card drags the window; controls opt back out below. */
       .mini {
-        -webkit-app-region: drag;
         display: flex;
         align-items: center;
         gap: 12px;
@@ -65,7 +63,6 @@
         margin-top: 10px;
       }
       button {
-        -webkit-app-region: no-drag;
         display: grid;
         place-items: center;
         width: 32px;
@@ -164,6 +161,10 @@
         for (const id of ['prev', 'play', 'next']) $(id).disabled = !s.hasTrack
       }
 
+      // The whole card drags the window, except for its buttons.
+      document.onmousedown = (e) => {
+        if (e.button === 0 && !e.target.closest('button')) window.mini.drag()
+      }
       $('prev').onclick = () => window.mini.control('prev')
       $('play').onclick = () => window.mini.control('playpause')
       $('next').onclick = () => window.mini.control('next')

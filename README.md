@@ -5,8 +5,8 @@
 # Synapz Music
 
 A Spotify-style music streaming app built with **React + TypeScript + Vite**. It
-runs in the browser (installable as a PWA) and as a desktop app for Windows and
-macOS. Unlike a mockup, it plays **real, full-length songs**.
+runs in the browser (installable as a PWA), as a desktop app for Windows and
+macOS, and as an Android app. Unlike a mockup, it plays **real, full-length songs**.
 
 Listening needs no account. Signing in with Google is optional and adds cloud sync —
 likes, playlists and history across devices — plus friends and Listen Along.
@@ -80,8 +80,9 @@ npm run build
 
 ## Desktop app + Discord Rich Presence
 
-Synapz also runs as a native desktop app (Electron) for **Windows and macOS**.
-The desktop build bundles the backend, so the keyless YouTube/Bollywood search
+Synapz also runs as a native desktop app for **Windows and macOS**, written in
+Rust with [Tauri](https://tauri.app). It shows the same pages as the website and
+brings its own local server, so the keyless YouTube/Bollywood search
 works out of the box, and it adds **Discord Rich Presence** — while a song plays,
 your Discord profile shows *"Listening to Synapz Music — &lt;song&gt; by &lt;artist&gt;"*
 with album art and a live progress bar.
@@ -95,11 +96,8 @@ with album art and a live progress bar.
 1. Create an application at <https://discord.com/developers/applications> and
    **name it exactly `Synapz Music`** (that name appears after "Listening to").
 2. Copy its **Application (Client) ID**.
-   - For `npm run dev:electron`, put it in `.env` as `DISCORD_CLIENT_ID=…`.
-   - For a **packaged** build, replace the default id in
-     [`electron/main.cjs`](electron/main.cjs) (`const DISCORD_CLIENT_ID = …`) so
-     it ships inside the app. The variable is read when the app starts, so setting
-     it before building does nothing.
+   It is a public id: replace `CLIENT_ID` in
+   [`src-tauri/src/discord.rs`](src-tauri/src/discord.rs) with it.
 3. *(Optional, nicer art)* Under **Rich Presence → Art Assets**, upload
    `synapz_logo` (large-image fallback) and `playing` / `paused` (small badges).
 4. The Discord **desktop app must be running**. Toggle presence any time under
@@ -107,27 +105,40 @@ with album art and a live progress bar.
 
 ### Run & build locally
 
+You need [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ build
+tools ([details](https://tauri.app/start/prerequisites/)). `bin/` must hold
+`yt-dlp` for the system you build on; it is copied into the app.
+
 ```bash
-npm run dev:electron    # Vite + Electron (hot reload); loads the dev server
-npm run dist:win        # build a Windows installer  -> release/
-npm run dist:mac        # build a macOS .dmg (run on macOS or CI)
+npm run dev:desktop     # the app on the Vite server (hot reload)
+npm run dist            # build an installer for this system
+cd src-tauri && cargo test
 ```
 
-`npm run dist` builds the current platform. Each `dist:*` regenerates the app
-icon from `public/icon.svg` (`npm run icons`), bundles the UI, then packages with
-electron-builder. Installers land in `release/` (gitignored).
+Installers land in `src-tauri/target/release/bundle/`. Building one also signs it
+for the updater, which needs the key from "Publish a release" in
+`TAURI_SIGNING_PRIVATE_KEY`; to build without it, add
+`-- --config '{"bundle":{"createUpdaterArtifacts":false}}'`. A Mac app can only be
+built on a Mac (or CI).
 
-> **macOS note:** the bundled `yt-dlp` under `bin/` is the Windows binary. For a
-> Mac build, also place the macOS `yt-dlp` binary at `bin/yt-dlp` before packaging
-> (it's copied into the app's resources). Building a `.dmg` requires running on
-> macOS (or CI) — electron-builder can't produce mac targets from Windows.
+The icons in `src-tauri/icons/` come from `public/icon.svg`. Run `npm run icons`
+after changing it.
 
-### Publish a downloadable release (the "Get the desktop app" link)
+## Android app
 
-The web app's sidebar has a **Get the desktop app** link (web build only) pointing
-at this repo's [latest GitHub Release](https://github.com/crusheR-058/SynapzStudio/releases/latest).
-To populate it, bump the version, push the tag and let CI build + attach the
-installers:
+The phone app in [`mobile/`](mobile/README.md) is React Native (Expo) and shares its
+logic with the web app through `core/`. People install it from a file: the website
+offers **Get the app** to anyone who opens it on an Android phone, and it is on the
+[latest release](https://github.com/crusheR-058/SynapzStudio/releases/latest) as
+`Synapz-Music.apk`. Android asks once to allow installs from the browser. A newer
+version installs over the old one and keeps everything in it; the app does not look
+for new versions by itself.
+
+## Publish a release
+
+One tag builds and publishes everything: the Windows and macOS installers, the Android
+app, and the files that installed desktop apps update from. Bump the version, push the
+tag and let CI do the rest:
 
 ```bash
 npm version 1.6.0             # sets it in package.json, commits, tags v1.6.0
@@ -137,30 +148,42 @@ git push origin main v1.6.0
 The tag must match the version in `package.json` or the workflow stops: installed
 apps compare against that version, so a tag without the bump updates nobody.
 
-These go in the repo's Actions **variables** (Settings → Secrets and variables →
-Actions → Variables) and are built into the app:
+These go in the repo's Actions settings (Settings → Secrets and variables → Actions)
+and the workflow stops without the required ones:
 
 | Variable | |
 | --- | --- |
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | **Required** — sign-in and cloud sync. The workflow stops without them. |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | **Required** — sign-in and cloud sync, on computers and phones. |
 | `VITE_YOUTUBE_API_KEY` | Optional — faster YouTube search; `yt-dlp` is used without it. |
 | `VITE_LASTFM_API_KEY`, `VITE_LASTFM_API_SECRET` | Optional — one-click Last.fm. |
 
+| Secret | |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | **Required** — the text of the desktop update key, made with `npx tauri signer generate`. Its public half is in `src-tauri/tauri.conf.json`. |
+| `ANDROID_KEYSTORE` | **Required** — the Android key file in base64: `base64 -w0 android-release.jks`. Its key is called `synapz`. |
+| `ANDROID_KEYSTORE_PASSWORD` | **Required** — the password of that file. |
+
+**Keep a copy of both keys somewhere safe.** Installed apps only accept updates signed
+with them. Without the desktop key nobody's app updates itself again; without the
+Android key everyone has to remove the app before they can install a newer one.
+
 [`.github/workflows/release.yml`](.github/workflows/release.yml) opens a draft
-release, builds on `windows-latest` + `macos-latest` (running the tests and
-downloading the correct `yt-dlp` per OS), uploads each build into that **one**
-draft via `GITHUB_TOKEN`, and publishes it once both are in. Three installers are
-produced:
+release, builds each app into that **one** draft, adds the update files
+([`scripts/update-feeds.mjs`](scripts/update-feeds.mjs)) and publishes it once all of
+them are in. For people:
 
 - **Windows:** `Synapz-Music-Setup-<v>.exe`
+- **Android:** `Synapz-Music.apk`
 - **macOS Apple Silicon:** `Synapz-Music-<v>-arm64.dmg`
 - **macOS Intel:** `Synapz-Music-<v>-x64.dmg`
 
-The `.yml` and `.blockmap` files next to them are what installed apps update
-from. Macs update from a `.zip`, which is only built once the Mac app is signed.
+For installed apps: `latest.json`, the `.app.tar.gz` a Mac updates from, and the `.sig`
+files. `latest.yml` and `latest-mac.yml` are for version 1.5.0 and older, which were
+built with Electron: on Windows they update themselves to the new app, which takes over
+the settings, playlists and music folder.
 
-> Publishing from each matrix job in parallel races and splits assets across
-> duplicate draft releases — that's why the draft is opened first, in its own job.
+> Publishing from each job in parallel races and splits assets across duplicate draft
+> releases — that's why the draft is opened first, in its own job.
 
 ### Opening the unsigned builds
 
@@ -176,20 +199,14 @@ from. Macs update from a `.zip`, which is only built once the Mac app is signed.
 ### Code signing (optional — removes the "unverified app" warnings)
 
 Builds are **unsigned** by default, so first launch shows Windows SmartScreen
-("More info → Run anyway") or macOS Gatekeeper ("right-click → Open"). Signing is
-already wired into the release workflow — it stays off until you add the matching
-repo secrets (Settings → Secrets and variables → Actions), then activates
-automatically on the next release:
+("More info → Run anyway") or macOS Gatekeeper ("right-click → Open"). The release
+workflow signs once you add the matching repo secrets. This has not been tried with a
+real certificate yet.
 
 | Platform | Secrets | How to get them |
 | --- | --- | --- |
 | Windows | `WIN_CSC_LINK` (base64 of your `.pfx`), `WIN_CSC_KEY_PASSWORD` | An **OV/EV code-signing certificate** from a CA (DigiCert, Sectigo, …). Note: only an EV cert clears SmartScreen instantly; OV needs to build reputation. |
-| macOS sign | `MAC_CSC_LINK` (base64 of a **Developer ID Application** `.p12`), `MAC_CSC_KEY_PASSWORD` | An **Apple Developer account** ($99/yr) → export the cert from Keychain. |
-| macOS notarize | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Same Apple account; create an app-specific password at appleid.apple.com. |
-
-**Automatic updates on macOS need the signed build:** macOS refuses to install an
-update over an unsigned app, so until then Mac users download each new version
-themselves. Windows updates itself either way.
+| macOS | `MAC_CSC_LINK` (base64 of a **Developer ID Application** `.p12`), `MAC_CSC_KEY_PASSWORD` | An **Apple Developer account** ($99/yr) → export the cert from Keychain. Apple's notarization is not set up: it also wants the bundled `yt-dlp` signed. |
 
 Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 `base64 -i cert.pfx` (macOS), and paste the output as the secret value.
@@ -242,8 +259,7 @@ Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 - **Global hotkeys** — `Ctrl+Alt+Space` play/pause, `Ctrl+Alt+←/→` previous/next,
   `Ctrl+Alt+↑/↓` volume, `Ctrl+Alt+Shift+M` mini player.
 - **Mini player** — a small always-on-top window with the artwork and controls.
-- Taskbar thumbnail controls and automatic updates (on macOS once the build is
-  signed).
+- Taskbar thumbnail controls and automatic updates.
 
 **Web app**
 - **Installable (PWA)** — a service worker caches the app shell, so it installs
@@ -262,8 +278,9 @@ src/
     features/           recap, mixes, friends, local files, room panel, settings
   lib/                  web-side helpers (recap, mixes, lastfm, local files, pwa…)
   styles/               fonts, theme tokens, component styles
-core/                   platform-neutral logic: Audius, YouTube, cloud, listen, social
-electron/               desktop shell: main, tray, mini player, local-file scheme, updater
+core/                   platform-neutral logic: Audius, YouTube, lyrics, song colours, cloud, listen, social
+src-tauri/              desktop app shell in Rust: local server, tray, mini player, Discord, updater
+mobile/                 Android app (React Native)
 server/ + api/          local backend and the matching Vercel functions
 supabase/               database schema and migrations
 public/sw.js            service worker for the installable web app

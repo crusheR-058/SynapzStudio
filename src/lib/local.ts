@@ -3,8 +3,9 @@
 // Two ways in, depending on where the app runs:
 //
 //   • Desktop: pick a folder once. The shell remembers it, scans it for audio,
-//     and serves the files over a private synapz-file:// scheme (a page loaded
-//     from http://localhost cannot read file:// URLs directly).
+//     and serves the files itself (a page loaded from http://localhost cannot read
+//     file:// URLs directly). They are saved as synapz-file:// addresses, which
+//     sourceUrl() turns into the ones to play.
 //   • Browser: pick a folder with the file input. The browser hands over File
 //     objects, which play through object URLs — for this session only, since a
 //     web page is not allowed to keep access to a folder across reloads.
@@ -56,7 +57,7 @@ function toTrack(id: string, name: string, dir: string, streamUrl: string): Trac
 const byTitle = (a: Track, b: Track) =>
   (a.genre || '').localeCompare(b.genre || '') || a.title.localeCompare(b.title)
 
-/** Desktop: files the shell scanned -> tracks streamed over synapz-file://. */
+/** Desktop: files the shell scanned -> tracks with synapz-file:// addresses. */
 export function tracksFromScan(files: LocalFile[]): Track[] {
   return files
     .map((f) =>

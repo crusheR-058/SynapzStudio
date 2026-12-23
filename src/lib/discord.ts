@@ -1,6 +1,6 @@
 // Renderer-side bridge to Discord Rich Presence.
 //
-// The desktop shell (Electron) injects `window.synapz` via a preload script. On
+// The desktop shell injects `window.synapz` (src-tauri/src/bridge.js). On
 // the plain web build that object is absent, so every function here is a safe
 // no-op — the browser can't reach Discord anyway. All calls are fire-and-forget
 // and must never disrupt playback.
@@ -37,7 +37,7 @@ export interface DiscordStatus {
 const bridge = (): SynapzBridge | undefined =>
   (window as unknown as { synapz?: SynapzBridge }).synapz
 
-/** True only inside the Electron desktop app. */
+/** True only inside the desktop app. */
 export function isDesktop(): boolean {
   return !!bridge()?.isDesktop
 }

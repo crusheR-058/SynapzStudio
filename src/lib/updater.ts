@@ -1,13 +1,10 @@
 // Renderer-side bridge to the desktop auto-updater.
 //
-// The main process does the work (see electron/updater.cjs); this just mirrors
+// The shell does the work (see src-tauri/src/updates.rs); this just mirrors
 // its state so the UI can say "update ready" and offer a restart. No-op on the
 // plain web build, which updates itself by virtue of being a web page.
 
-/** `manual`: a new version is out, but this build can't install it itself. */
-export type UpdateState = 'idle' | 'downloading' | 'ready' | 'manual'
-
-export const RELEASES_URL = 'https://github.com/crusheR-058/SynapzStudio/releases/latest'
+export type UpdateState = 'idle' | 'downloading' | 'ready'
 
 export interface UpdateStatus {
   state: UpdateState

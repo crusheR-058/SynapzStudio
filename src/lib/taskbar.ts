@@ -2,13 +2,14 @@
 //
 // The desktop shell turns the taskbar hover preview into a player: transport
 // buttons under the thumbnail, and the thumbnail itself cropped to the app's
-// player bar (see electron/thumbar.cjs). This module feeds it what it needs —
+// player bar (see src-tauri/src/taskbar.rs). This module feeds it what it needs —
 // the current track, and where the player bar sits on screen.
 //
 // Like the Discord bridge, everything here is a no-op on the plain web build
-// (and on macOS/Linux, where the main process ignores it) and must never be
+// (and on macOS/Linux, where the shell ignores it) and must never be
 // able to disrupt playback.
 
+import { songName } from './songname'
 import type { Track } from './types'
 
 export type MediaAction = 'prev' | 'playpause' | 'next' | 'volup' | 'voldown'
@@ -45,11 +46,12 @@ const noop = () => {}
 export function pushNowPlaying(track: Track | null, opts: { isPlaying: boolean }): void {
   const api = bridge()
   if (!api?.isDesktop || !api.setNowPlaying) return
+  const name = track && songName(track)
   api.setNowPlaying({
     hasTrack: !!track,
     isPlaying: !!track && opts.isPlaying,
-    title: track?.title || '',
-    artist: track?.artist || '',
+    title: name?.title || '',
+    artist: name?.by || '',
     artwork: track?.artwork || '',
   })
 }

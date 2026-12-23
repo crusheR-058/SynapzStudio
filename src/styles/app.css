@@ -944,7 +944,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 /* A frame of a film. It fills its box, however wide, and hangs its black bars out
    over the edge: --zx and --zy say how much bigger it has to be for that, and
-   --fy which part of the height to keep (cropFor in lib/look.ts). */
+   --fy which part of the height to keep (cropFor in core/look.ts). */
 .cover--film img,
 .still img {
   --w: max(100cqw * var(--zx, 1.06), 100cqh * var(--zy, 1.01) * 16 / 9);
@@ -3465,12 +3465,16 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 .hmhero__btn.on {
   color: var(--primary);
 }
-.homechips button {
+.homechips button,
+.homechips a {
   flex: 0 0 auto;
+  color: inherit;
+  text-decoration: none;
   padding: 7px 13px;
   border-radius: 99px;
   background: oklch(0.235 0.052 var(--room-h) / 0.6);
   font-size: 15px;
+  line-height: 22px;
   font-weight: 550;
   white-space: nowrap;
 }
@@ -4137,7 +4141,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   }
 }
 
-/* Sidebar "Get the desktop app" link — shown on the web build only. */
+/* Sidebar link to the app — shown on the web build only. */
 .sb-getapp {
   display: flex;
   align-items: center;

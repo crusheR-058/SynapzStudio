@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadBrowserFiles, parseFileName, playableNow } from '../src/lib/local'
+import { sourceUrl } from '../src/lib/desktop'
+import { loadBrowserFiles, parseFileName, playableNow, tracksFromScan } from '../src/lib/local'
 
 test('only real track numbers are dropped from a file name', () => {
   const read = (name: string) => {
@@ -32,4 +33,11 @@ test('a second folder joins the first, whose songs keep playing', () => {
   // Saved in an earlier session: found again by id, or not playable.
   assert.equal(playableNow({ ...a, streamUrl: 'blob:dead' })?.streamUrl, a.streamUrl)
   assert.equal(playableNow({ ...a, id: 'local-gone', streamUrl: 'blob:dead' }), null)
+})
+
+test('a scanned song plays from the app’s own server', () => {
+  Object.assign(globalThis, { window: { synapz: { isDesktop: true } } })
+  const [song] = tracksFromScan([{ path: 'C:\\Music\\a b.mp3', name: 'a b.mp3', dir: 'Music', size: 1 }])
+  assert.equal(sourceUrl(song.streamUrl), '/api/local/C%3A%5CMusic%5Ca%20b.mp3')
+  assert.equal(sourceUrl('https://example.com/x.mp3'), 'https://example.com/x.mp3')
 })

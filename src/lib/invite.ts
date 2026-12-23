@@ -3,14 +3,14 @@
 // One code, three routes in:
 //
 //   1. Desktop, app already running — Discord's button opened the web page,
-//      which bounced to synapz://listen/<code>; the main process forwards it.
+//      which bounced to synapz://listen/<code>; the shell forwards it.
 //   2. Desktop, cold start — the same link LAUNCHED the app, so the code was
-//      parked in the main process before the UI existed and is drained here.
+//      parked in the shell before the UI existed and is drained here.
 //   3. Web — the visitor is simply sitting on /listen/<code>, which is the page
 //      that offers them the desktop app.
 //
 // The web build only ever sees (3); the desktop bridge is absent there and the
-// electron paths no-op.
+// desktop paths no-op.
 
 const PATH_RE = /^\/listen\/([a-z0-9]{4,32})\/?$/i
 
@@ -58,7 +58,7 @@ export function watchInvites(cb: (code: string) => void): () => void {
   return api.onListenInvite?.(cb) ?? (() => {})
 }
 
-/** True inside the Electron app — the web build shows the download prompt instead. */
+/** True inside the desktop app — the web build shows the download prompt instead. */
 export function isDesktopApp(): boolean {
   return !!bridge()?.isDesktop
 }
@@ -73,5 +73,9 @@ export function openInDesktopApp(code: string): void {
   window.location.href = `synapz://listen/${code}`
 }
 
-/** Where to send someone who doesn't have the app yet. */
-export const DOWNLOAD_URL = 'https://github.com/crusheR-058/SynapzStudio/releases/latest'
+export const onAndroid = () => navigator.userAgent.includes('Android')
+
+/** Where to send someone who doesn't have the app yet: an Android phone gets the app itself. */
+export const downloadUrl = () =>
+  'https://github.com/crusheR-058/SynapzStudio/releases/latest' +
+  (onAndroid() ? '/download/Synapz-Music.apk' : '')

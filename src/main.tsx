@@ -7,7 +7,7 @@ import './styles/theme.css'
 import './styles/app.css'
 import { registerServiceWorker } from './lib/pwa'
 
-// In the Electron desktop app, fill the OS window instead of the centered
+// In the desktop app, fill the OS window instead of the centered
 // "floating card" (which leaves big side margins when maximized). Web is unchanged.
 const isDesktopShell = !!(window as unknown as { synapz?: { isDesktop?: boolean } }).synapz
   ?.isDesktop

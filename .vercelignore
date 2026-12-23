@@ -5,14 +5,12 @@
 *.local
 bin/
 dist/
-build/
 .vite/
 .vscode/
 .screenshots/
 server/data.json
 *.log
 # Desktop shell + its build output — not part of the web deploy
-release/
-electron/
+src-tauri/
 # The phone app builds through EAS, and has an .env and native keys of its own
 mobile/

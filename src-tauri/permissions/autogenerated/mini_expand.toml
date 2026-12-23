@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mini-expand"
+description = "Enables the mini_expand command without any pre-configured scope."
+commands.allow = ["mini_expand"]
+
+[[permission]]
+identifier = "deny-mini-expand"
+description = "Denies the mini_expand command without any pre-configured scope."
+commands.deny = ["mini_expand"]

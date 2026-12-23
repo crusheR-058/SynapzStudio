@@ -110,7 +110,7 @@ import { stationByName } from '../lib/stations'
 import { RADIO_STATIONS } from '../lib/radio'
 import { cloudAddToPlaylist, cloudFetchHistory, cloudFetchPublicPlaylist } from '../lib/cloud'
 import { watchPlayerRect } from '../lib/taskbar'
-import { RELEASES_URL, restartToUpdate, watchUpdates, type UpdateStatus } from '../lib/updater'
+import { restartToUpdate, watchUpdates, type UpdateStatus } from '../lib/updater'
 import { ListenProvider, useListen } from './listen'
 import { useIndianCatalog } from '../lib/indianCatalog'
 import { peekRoom, webOrigin, type RoomPreview } from '../lib/listen'
@@ -121,9 +121,10 @@ import { songName } from '../lib/songname'
 import {
   clearInviteFromUrl,
   isDesktopApp,
+  onAndroid,
   openInDesktopApp,
   watchInvites,
-  DOWNLOAD_URL,
+  downloadUrl,
 } from '../lib/invite'
 import { RecapView } from './features/Recap'
 import { MadeForYou, MixView } from './features/Mixes'
@@ -1227,6 +1228,8 @@ function HomeChips() {
       >
         {user?.picture ? <img src={user.picture} alt="" /> : <CircleUser size={20} />}
       </button>
+      {/* The sidebar, with its own link to the app, is not on a phone's screen. */}
+      {onAndroid() && <a href={downloadUrl()}>Get the app</a>}
       <button onClick={() => navigate({ type: 'hindi' })}>Bollywood</button>
       <button onClick={() => navigate({ type: 'hollywood' })}>Hollywood</button>
       <button onClick={() => navigate({ type: 'artists' })}>Artists</button>
@@ -3053,7 +3056,7 @@ function VibePicker() {
 
 // Discord Rich Presence controls — desktop app only (renders nothing on web).
 // Toggles the "Listening to Synapz Music" status and surfaces the live
-// connection state reported by the Electron main process.
+// connection state reported by the desktop shell.
 function DiscordSettings() {
   const [enabled, setEnabled] = useState(() => discordEnabled())
   const [status, setStatus] = useState<DiscordStatus | null>(null)
@@ -3700,13 +3703,12 @@ function Sidebar() {
       {!isDesktop() && (
         <a
           className="sb-getapp"
-          href="https://github.com/crusheR-058/SynapzStudio/releases/latest"
+          href={downloadUrl()}
           target="_blank"
           rel="noopener noreferrer"
-          title="Download the Synapz Music desktop app (Windows & macOS)"
         >
           <Download size={16} />
-          <span>Get the desktop app</span>
+          <span>{onAndroid() ? 'Get the Android app' : 'Get the desktop app'}</span>
         </a>
       )}
 
@@ -5059,11 +5061,11 @@ function ListenInvite() {
                 <button className="btn-solid" onClick={() => openInDesktopApp(code)}>
                   Open in Synapz Music
                 </button>
-                <a className="btn-ghost" href={DOWNLOAD_URL} target="_blank" rel="noreferrer">
+                <a className="btn-ghost" href={downloadUrl()} target="_blank" rel="noreferrer">
                   <Download size={15} /> Download the app
                 </a>
                 <p className="listeninvite__note">
-                  Listen Along runs in the desktop app. Install it, sign in, and this link will
+                  Listen Along runs in the app. Install it, sign in, and this link will
                   drop you straight into {preview.hostName}'s session.
                 </p>
               </>
@@ -5087,24 +5089,13 @@ function UpdateNotice() {
   useEffect(() => watchUpdates(setStatus), [])
   useEffect(() => setDismissed(false), [status.version])
 
-  if ((status.state !== 'ready' && status.state !== 'manual') || dismissed) return null
+  if (status.state !== 'ready' || dismissed) return null
   return (
     <div className="toast toast--update">
-      {status.state === 'manual' ? (
-        <>
-          <span>Version {status.version} is out.</span>
-          <button className="toast__cta" onClick={() => window.open(RELEASES_URL)}>
-            Download
-          </button>
-        </>
-      ) : (
-        <>
-          <span>Version {status.version} is ready — it installs when you close Synapz.</span>
-          <button className="toast__cta" onClick={restartToUpdate}>
-            Restart now
-          </button>
-        </>
-      )}
+      <span>Version {status.version} is ready — it installs when you close Synapz.</span>
+      <button className="toast__cta" onClick={restartToUpdate}>
+        Restart now
+      </button>
       <button className="toast__x" onClick={() => setDismissed(true)} aria-label="Dismiss">
         <X size={15} />
       </button>

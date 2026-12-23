@@ -18,6 +18,7 @@ import { cleanTracks } from '../../core/track'
 import { followOtherTabs, resyncWhenBack } from '../lib/resync'
 import { canStartRadio, recommendFor } from '../lib/recommend'
 import { songName } from '../lib/songname'
+import { sourceUrl } from '../lib/desktop'
 import { pushPresence, clearPresence } from '../lib/discord'
 import { onMediaControl, pushNowPlaying } from '../lib/taskbar'
 import { countPlay, readTotals, recordPlay } from '../lib/playlog'
@@ -513,7 +514,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
         const a = active()
         a.volume = volRef.current / 100
-        a.src = playUrl(track)
+        a.src = sourceUrl(playUrl(track))
         a.currentTime = 0 // or a seek the last track never got to would apply here
         startDeck(a)
       }
@@ -966,7 +967,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (sel: Spot) => {
       const a = active()
       const b = idle()
-      b.src = playUrl(sel.track)
+      b.src = sourceUrl(playUrl(sel.track))
       b.volume = 0
 
       // Sized to what is left of this track, so the two ends meet.
