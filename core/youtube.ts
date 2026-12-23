@@ -24,9 +24,7 @@ import { storage } from './storage'
  *        double the songs),
  *    (2) hydrate them with ONE videos.list call (1 unit / 50 ids),
  *    (3) CACHE every result by query via core/storage, so a repeated search
- *        (fixed stations, Bollywood chips, podcast shows, re-imports) costs 0,
- *    (4) get the "popular" feed via videos.list?chart=mostPopular (1 unit) instead
- *        of a 100-unit text search — see fetchPopular().
+ *        (fixed stations, Bollywood chips, podcast shows, re-imports) costs 0.
  */
 
 const KEY_LS = 'synapz:ytkey'
@@ -153,35 +151,6 @@ export async function searchYouTube(query: string, max = 50, opts: SearchOpts = 
   return (dj.items || [])
     .map(mapVideo)
     .filter((t: Track) => t.duration >= minSec && t.duration <= maxSec)
-}
-
-/**
- * Popular music feed via videos.list?chart=mostPopular (videoCategoryId=10).
- * Costs just 1 unit and returns full metadata — no 100-unit search needed.
- * Used as the Home fallback when Audius is unreachable. In local dev (no key)
- * it falls back to the keyless yt-dlp helper.
- */
-export async function fetchPopular(regionCode = 'IN', max = 25): Promise<Track[]> {
-  const key = getYtKey()
-  if (key) {
-    try {
-      const j = await get(
-        `${API}/videos?part=snippet,contentDetails,statistics&chart=mostPopular` +
-          `&videoCategoryId=10&regionCode=${regionCode}&maxResults=${Math.min(max, 50)}&key=${key}`,
-      )
-      const tracks = (j.items || [])
-        .map(mapVideo)
-        .filter((t: Track) => t.duration >= 60 && t.duration <= 60 * 30)
-      if (tracks.length) return tracks
-    } catch {
-      /* fall through to the keyless helper */
-    }
-  }
-  try {
-    return await searchYouTubeLocal('top hits songs official video')
-  } catch {
-    return []
-  }
 }
 
 /**

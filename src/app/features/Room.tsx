@@ -10,6 +10,7 @@ import { REACTIONS, useListen } from '../listen'
 import { searchTracks } from '../../lib/audius'
 import { searchYT } from '../../lib/youtube'
 import type { Track } from '../../lib/types'
+import { songName } from '../../lib/songname'
 
 /** The button in the session bar; carries the unread count. */
 export function RoomPanelButton() {
@@ -175,8 +176,8 @@ function Requests() {
               <div className="room__req" key={t.id}>
                 <Cover src={t.artwork} alt="" className="room__art" />
                 <span className="room__reqmeta">
-                  <b title={t.title}>{t.title}</b>
-                  <i title={t.artist}>{t.artist}</i>
+                  <b title={t.title}>{songName(t).title}</b>
+                  <i title={t.artist}>{songName(t).by}</i>
                 </span>
                 <button
                   className="room__reqbtn"
@@ -203,9 +204,9 @@ function Requests() {
               <div className="room__req" key={r.id}>
                 <Cover src={r.track.artwork} alt="" className="room__art" />
                 <span className="room__reqmeta">
-                  <b title={r.track.title}>{r.track.title}</b>
+                  <b title={r.track.title}>{songName(r.track).title}</b>
                   <i>
-                    {r.track.artist} · asked by {r.name}
+                    {songName(r.track).by} · asked by {r.name}
                   </i>
                 </span>
                 {isHost ? (

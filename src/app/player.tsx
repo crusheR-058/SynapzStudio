@@ -17,6 +17,7 @@ import { playUrl } from '../../core/audius'
 import { cleanTracks } from '../../core/track'
 import { followOtherTabs, resyncWhenBack } from '../lib/resync'
 import { canStartRadio, recommendFor } from '../lib/recommend'
+import { songName } from '../lib/songname'
 import { pushPresence, clearPresence } from '../lib/discord'
 import { onMediaControl, pushNowPlaying } from '../lib/taskbar'
 import { countPlay, readTotals, recordPlay } from '../lib/playlog'
@@ -785,7 +786,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (!radioActiveRef.current) {
           // A collection ran out and has turned into a radio.
           radioActiveRef.current = true
-          setPlaySource({ kind: 'radio', label: seed.title })
+          setPlaySource({ kind: 'radio', label: songName(seed).title })
         }
       }
       if (!radioAdvanceRef.current) return
@@ -803,7 +804,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // A song that can't seed a radio (a local file, a live stream) just plays.
       const radio = canStartRadio(track)
       radioActiveRef.current = radio
-      setPlaySource({ kind: radio ? 'radio' : 'collection', label: radio ? track.title : '' })
+      setPlaySource({ kind: radio ? 'radio' : 'collection', label: radio ? songName(track).title : '' })
       commitQueue([track])
       standAt(0)
       loadAndPlay(track)

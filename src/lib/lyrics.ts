@@ -122,8 +122,20 @@ export function pickRow(rows: LrclibRow[], track: Track): LrclibRow | null {
   )
 }
 
+const asking = new Map<string, Promise<Lyrics | null>>()
+
 /** Fetch the best available lyrics for a track (synced preferred). Cached. */
-export async function fetchLyrics(track: Track): Promise<Lyrics | null> {
+export function fetchLyrics(track: Track): Promise<Lyrics | null> {
+  // The panel and the full-screen player ask at the same moment.
+  let job = asking.get(track.id)
+  if (!job) {
+    job = askForLyrics(track).finally(() => asking.delete(track.id))
+    asking.set(track.id, job)
+  }
+  return job
+}
+
+async function askForLyrics(track: Track): Promise<Lyrics | null> {
   if (cache.has(track.id)) return cache.get(track.id)!
 
   let failed = false

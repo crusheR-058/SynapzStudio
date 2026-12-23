@@ -17,13 +17,13 @@ function useMixes(): { mixes: Mix[]; loading: boolean } {
   return { mixes, loading }
 }
 
-// Four-up collage of the mix's artwork; falls back to one image, then to the
+// Three slices of the mix's artwork; falls back to one image, then to the
 // placeholder Cover already draws.
 function MixArt({ mix, className = '' }: { mix: Mix; className?: string }) {
-  if (mix.art.length >= 4) {
+  if (mix.art.length >= 3) {
     return (
       <div className={`mixart ${className}`}>
-        {mix.art.slice(0, 4).map((src, i) => (
+        {mix.art.slice(0, 3).map((src, i) => (
           <Cover key={i} src={src} alt="" />
         ))}
       </div>
@@ -76,7 +76,7 @@ export function MadeForYou() {
                 }}
                 aria-label={`Play ${m.name}`}
               >
-                <Play size={18} fill="#fff" />
+                <Play size={18} fill="currentColor" />
               </button>
             </div>
             <div className="card__title" title={m.name}>

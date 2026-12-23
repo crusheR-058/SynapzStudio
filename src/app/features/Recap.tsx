@@ -18,6 +18,7 @@ import {
 } from '../../lib/recap'
 import { playableNow } from '../../lib/local'
 import type { Track } from '../../lib/types'
+import { songName } from '../../lib/songname'
 
 export function RecapView() {
   const { user } = useAuth()
@@ -191,9 +192,9 @@ export function RecapView() {
                       <span className="rank__n">{i + 1}</span>
                       <Cover src={x.track.artwork} alt={x.track.title} className="rank__art" />
                       <span className="rank__meta">
-                        <b title={x.track.title}>{x.track.title}</b>
+                        <b title={x.track.title}>{songName(x.track).title}</b>
                         {playableNow(x.track) ? (
-                          <i title={x.track.artist}>{x.track.artist}</i>
+                          <i title={x.track.artist}>{songName(x.track).by}</i>
                         ) : (
                           <i>Add its folder in Local files to play it</i>
                         )}

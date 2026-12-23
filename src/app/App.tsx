@@ -13,12 +13,16 @@ import {
 import { createPortal } from 'react-dom'
 import {
   Check,
+  Captions,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleUser,
   Clapperboard,
   Clock3,
   Disc3,
   Download,
+  Ellipsis,
   Film,
   Gauge,
   GripVertical,
@@ -26,6 +30,7 @@ import {
   Headphones,
   Heart,
   Home,
+  Library as LibraryIcon,
   ListMusic,
   ListPlus,
   ListX,
@@ -36,7 +41,6 @@ import {
   Mic2,
   Minimize2,
   Moon,
-  Music2,
   Pencil,
   TrendingUp,
   Pause,
@@ -87,7 +91,7 @@ import {
   searchTracks,
   warmup,
 } from '../lib/audius'
-import { fetchPopular, searchYT } from '../lib/youtube'
+import { searchYT } from '../lib/youtube'
 import { BOLLYWOOD_TRACKS, bollywoodByCategory } from '../lib/bollywood'
 import { HOLLYWOOD_TRACKS, HOLLYWOOD_ARTISTS, hollywoodByArtist } from '../lib/hollywood'
 import {
@@ -112,6 +116,8 @@ import { useIndianCatalog } from '../lib/indianCatalog'
 import { peekRoom, webOrigin, type RoomPreview } from '../lib/listen'
 import { clearTrackRefFromUrl, resolveTrackRef, watchTrackLinks } from '../lib/tracklink'
 import { canStartRadio } from '../lib/recommend'
+import { cropFor, frameUrl, isMissing, readImage, sceneAt, useLook } from '../lib/look'
+import { songName } from '../lib/songname'
 import {
   clearInviteFromUrl,
   isDesktopApp,
@@ -176,21 +182,21 @@ export function fmtDuration(totalSec: number): string {
   return `${sec}s`
 }
 
-const GENRES: { name: string; genre: string; color: string }[] = [
-  { name: 'Electronic', genre: 'Electronic', color: '#c1121f' },
-  { name: 'Hip-Hop & Rap', genre: 'Hip-Hop/Rap', color: '#ff2e4c' },
-  { name: 'Pop', genre: 'Pop', color: '#e63950' },
-  { name: 'Rock', genre: 'Rock', color: '#8e0a1c' },
-  { name: 'Lo-Fi', genre: 'Lo-Fi', color: '#ff5066' },
-  { name: 'House', genre: 'House', color: '#a30d28' },
-  { name: 'Techno', genre: 'Techno', color: '#d62246' },
-  { name: 'R&B & Soul', genre: 'R&B/Soul', color: '#ff4d4d' },
-  { name: 'Deep House', genre: 'Deep House', color: '#b30000' },
-  { name: 'Trap', genre: 'Trap', color: '#ff3b5e' },
-  { name: 'Dubstep', genre: 'Dubstep', color: '#7a0915' },
-  { name: 'Ambient', genre: 'Ambient', color: '#e0213c' },
-  { name: 'Jazz', genre: 'Jazz', color: '#9b1b30' },
-  { name: 'Classical', genre: 'Classical', color: '#cc2b3d' },
+const GENRES: { name: string; genre: string }[] = [
+  { name: 'Electronic', genre: 'Electronic' },
+  { name: 'Hip-Hop & Rap', genre: 'Hip-Hop/Rap' },
+  { name: 'Pop', genre: 'Pop' },
+  { name: 'Rock', genre: 'Rock' },
+  { name: 'Lo-Fi', genre: 'Lo-Fi' },
+  { name: 'House', genre: 'House' },
+  { name: 'Techno', genre: 'Techno' },
+  { name: 'R&B & Soul', genre: 'R&B/Soul' },
+  { name: 'Deep House', genre: 'Deep House' },
+  { name: 'Trap', genre: 'Trap' },
+  { name: 'Dubstep', genre: 'Dubstep' },
+  { name: 'Ambient', genre: 'Ambient' },
+  { name: 'Jazz', genre: 'Jazz' },
+  { name: 'Classical', genre: 'Classical' },
 ]
 
 // Top Charts tiles → Audius trending (overall or by genre). 0 extra cost — same
@@ -204,13 +210,20 @@ const CHARTS: { name: string; genre: string }[] = [
   { name: 'Rock', genre: 'Rock' },
 ]
 
-// Accent colour themes (keys match html[data-accent=…] blocks in theme.css).
+// Colour themes (keys match html[data-accent=…] blocks in theme.css). The first
+// follows the song's picture and has no block: see SongLight. Its key is the old
+// default's, so whoever never chose another colour gets it.
 const THEMES: { key: string; name: string; color: string }[] = [
-  { key: 'crimson', name: 'Crimson', color: '#ff2e4c' },
-  { key: 'ocean', name: 'Ocean', color: '#2d8cff' },
-  { key: 'emerald', name: 'Emerald', color: '#20c978' },
-  { key: 'violet', name: 'Violet', color: '#a855f7' },
-  { key: 'sunset', name: 'Sunset', color: '#ff8a28' },
+  {
+    key: 'crimson',
+    name: 'From the artwork',
+    color: 'conic-gradient(oklch(.6 .16 20), oklch(.75 .15 90), oklch(.65 .14 200), oklch(.55 .17 300), oklch(.6 .16 20))',
+  },
+  { key: 'red', name: 'Crimson', color: 'oklch(.62 .2 18)' },
+  { key: 'ocean', name: 'Ocean', color: 'oklch(.62 .15 248)' },
+  { key: 'emerald', name: 'Emerald', color: 'oklch(.66 .15 156)' },
+  { key: 'violet', name: 'Violet', color: 'oklch(.6 .18 302)' },
+  { key: 'sunset', name: 'Sunset', color: 'oklch(.7 .16 55)' },
 ]
 
 function applyAccent(key: string) {
@@ -222,15 +235,13 @@ function applyAccent(key: string) {
   }
 }
 
-const TAGS: { emoji: string; label: string; genre?: string; hindi?: boolean; hollywood?: boolean }[] = [
-  { emoji: '🎬', label: 'Bollywood', hindi: true },
-  { emoji: '🌟', label: 'Hollywood', hollywood: true },
-  { emoji: '🪕', label: 'Punjabi', hindi: true },
-  { emoji: '🎸', label: 'Acoustic', genre: 'Acoustic' },
-  { emoji: '🎹', label: 'Piano jazz', genre: 'Jazz' },
-  { emoji: '🔥', label: 'Indie pop', genre: 'Pop' },
-  { emoji: '🎧', label: 'Lo-Fi', genre: 'Lo-Fi' },
-]
+// Home opens on this before anything has been played: "Chaleya", from Jawan.
+const OPENING = BOLLYWOOD_TRACKS.find((t) => t.id === 'VAdGW7QDJiU') ?? BOLLYWOOD_TRACKS[0]
+
+// The lane also holds hobby uploads that borrow film stars' names and faces.
+const NEW_IN_BOLLYWOOD = bollywoodByCategory('New Hits')
+  .filter((t) => /^(?:T-Series|Sony Music|Universal Music|Zee Music|YRF|Tips)/.test(t.artist))
+  .slice(0, 12)
 
 // Preset Hindi / Bollywood search lanes (work on both YouTube and Audius).
 const HINDI_CHIPS: { label: string; q: string }[] = [
@@ -284,12 +295,10 @@ const INDIAN_PODCASTS: { label: string; q: string }[] = [
   { label: 'Health', q: 'health fitness podcast india hindi episode' },
 ]
 
-// Colorful tile palette (cycled) for the Browse catalog tiles.
+// Tile palette (cycled) for the Browse catalog tiles: shades around the song's colour.
 const TILE_COLORS = [
-  '#ff2e4c', '#c1121f', '#e63950', '#8e0a1c', '#ff5066', '#a30d28', '#d62246',
-  '#ff4d4d', '#b30000', '#ff3b5e', '#7a0915', '#e0213c', '#ff6b6b', '#9b1b30',
-  '#cc2b3d', '#ff4060', '#a31530', '#d11a2a', '#ff5a5f', '#bd1e2d', '#820a18',
-]
+  [0.4, 0], [0.34, 40], [0.46, -30], [0.37, 20], [0.43, -50], [0.32, -15], [0.48, 30],
+].map(([l, turn]) => `oklch(${l} .1 calc(var(--room-h) + ${turn}))`)
 
 type Station = { name: string; q: string }
 
@@ -481,11 +490,11 @@ function NavProvider({ children }: { children: ReactNode }) {
 interface UIValue {
   fullscreen: boolean
   setFullscreen: (v: boolean) => void
-  queueOpen: boolean
-  setQueueOpen: (v: boolean) => void
-  fsTab: 'lyrics' | 'queue'
-  setFsTab: (t: 'lyrics' | 'queue') => void
-  openFullscreen: (tab?: 'lyrics' | 'queue') => void
+  /** The Lyrics / Up next panel. Wide windows always show it beside the page. */
+  panelOpen: boolean
+  setPanelOpen: (v: boolean) => void
+  panelTab: 'lyrics' | 'queue'
+  setPanelTab: (t: 'lyrics' | 'queue') => void
 }
 
 const UIContext = createContext<UIValue | null>(null)
@@ -497,20 +506,19 @@ const useUI = () => {
 
 function UIProvider({ children }: { children: ReactNode }) {
   const [fullscreen, setFullscreen] = useState(false)
-  const [queueOpen, setQueueOpen] = useState(false)
-  const [fsTab, setFsTab] = useState<'lyrics' | 'queue'>('lyrics')
-  const openFullscreen = (tab?: 'lyrics' | 'queue') => {
-    if (tab) setFsTab(tab)
-    setFullscreen(true)
-  }
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [panelTab, setPanelTab] = useState<'lyrics' | 'queue'>('lyrics')
   const value: UIValue = {
     fullscreen,
-    setFullscreen,
-    queueOpen,
-    setQueueOpen,
-    fsTab,
-    setFsTab,
-    openFullscreen,
+    // The panel opened over one screen doesn't follow to the other.
+    setFullscreen: (v) => {
+      setPanelOpen(false)
+      setFullscreen(v)
+    },
+    panelOpen,
+    setPanelOpen,
+    panelTab,
+    setPanelTab,
   }
   return (
     <UIContext.Provider value={value}>
@@ -553,6 +561,7 @@ export function Cover({
   fallbackSrc,
   alt,
   className,
+  frame = 2,
 }: {
   src?: string
   /**
@@ -565,37 +574,48 @@ export function Cover({
   fallbackSrc?: string
   alt: string
   className?: string
+  /** Which frame of a video to prefer. */
+  frame?: number
 }) {
-  const [failed, setFailed] = useState(false)
-  const [degraded, setDegraded] = useState(false)
-  // Reset when the artwork changes — persistent Cover instances (player bar,
-  // mini player, fullscreen art) are reused across tracks, so without this one
-  // broken image would show the placeholder for every later track too.
-  useEffect(() => {
-    setFailed(false)
-    setDegraded(false)
-  }, [src, fallbackSrc])
-  const current = degraded ? fallbackSrc : src || fallbackSrc
-  const show = current && !failed
-  const giveUp = () => {
-    if (!degraded && fallbackSrc && fallbackSrc !== src) setDegraded(true)
-    else setFailed(true)
-  }
+  // YouTube's own covers are adverts, so a plain frame of the video goes first.
+  const frames = [frame, 3, 1].map((n) => frameUrl(src, n, 'mq')).filter(Boolean)
+  const sources = [...frames, src, fallbackSrc].filter((s): s is string => !!s)
+  // Kept with its artwork — persistent Cover instances (player bar, mini player)
+  // are reused across tracks, so without this one broken image would show the
+  // placeholder for every later track too.
+  const [state, setState] = useState<{ src?: string; tried: number; crop?: CSSProperties }>({
+    src,
+    tried: 0,
+  })
+  const { tried, crop } = state.src === src ? state : { tried: 0, crop: undefined }
+  const current = sources[tried]
+  const giveUp = () => setState({ src, tried: tried + 1 })
+  const isFrame = tried < frames.length
+  const isVideo = !!current?.includes('ytimg.com')
   return (
-    <div className={`cover ${className ?? ''}`}>
-      {show ? (
-        <img
-          src={current}
-          alt={alt}
-          loading="lazy"
-          onError={giveUp}
-          onLoad={(e) => {
-            // YouTube's 404 for a missing size carries a real image, a grey
-            // 120x90 one, and browsers report that as loaded.
-            const { src, naturalWidth } = e.currentTarget
-            if (naturalWidth === 120 && src.includes('ytimg.com') && src.includes('maxres')) giveUp()
-          }}
-        />
+    <div className={`cover ${isVideo ? 'cover--film' : ''} ${className ?? ''}`}>
+      {current ? (
+        <>
+          {/* A square cover in a wide box sits on a blurred copy of itself. */}
+          {!isVideo && <img className="cover__fill" src={current} alt="" loading="lazy" />}
+          <img
+            key={current}
+            src={current}
+            alt={alt}
+            loading="lazy"
+            // Frames are read for their black bars; other servers may refuse this.
+            crossOrigin={isFrame ? 'anonymous' : undefined}
+            style={crop}
+            onError={giveUp}
+            onLoad={(e) => {
+              if (isMissing(e.currentTarget)) return giveUp()
+              if (!isFrame) return
+              const seen = readImage(e.currentTarget)
+              if (seen?.dull) giveUp()
+              else if (seen) setState({ src, tried, crop: cropFor([seen]) as CSSProperties })
+            }}
+          />
+        </>
       ) : (
         <div className="cover__fallback" aria-hidden>
           <ListMusic size={'38%'} />
@@ -603,6 +623,95 @@ export function Cover({
       )}
     </div>
   )
+}
+
+/**
+ * The song the app is dressed in: the one playing, else the last one played,
+ * else the one Home opens on. `scene` is which frame of it to show.
+ */
+function useShownSong(): { track: Track; scene: number } {
+  const { currentTrack, recent, progress, duration, live } = usePlayer()
+  const track = currentTrack ?? recent[0] ?? OPENING
+  const playing = currentTrack && !live
+  return { track, scene: playing ? sceneAt(progress, duration || track.duration) : 3 }
+}
+
+/** The shown song's picture, large. It fades from one frame to the next as the song goes on. */
+function SongStill({ small }: { small?: boolean }) {
+  const { track, scene } = useShownSong()
+  const look = useLook(track.artwork)
+  const id = `${track.id} ${scene}`
+  const frame = look ? look.frames[scene - 1] : scene
+  const sizes = small ? (['mq'] as const) : (['maxres', 'sd', 'mq'] as const)
+  const frames = frame ? sizes.map((s) => frameUrl(track.artwork, frame, s)).filter(Boolean) : []
+  const sources = [...frames, track.artworkLarge, track.artwork].filter(Boolean)
+  const [state, setState] = useState({ id, tried: 0, loaded: false })
+  const { tried, loaded } = state.id === id ? state : { tried: 0, loaded: false }
+  // Wait for the look: its crop has to be there first, or the picture would jump.
+  const src = look === undefined ? undefined : sources[tried]
+  const film = !!src?.includes('ytimg.com')
+  const style = look?.crop as CSSProperties | undefined
+
+  // Stays underneath until the next picture has faded in over it.
+  const [under, setUnder] = useState<{
+    id: string
+    src: string
+    style?: CSSProperties
+    film: boolean
+  }>()
+  useEffect(() => {
+    if (!loaded || !src) return
+    const t = setTimeout(() => setUnder({ id, src, style, film }), 950)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, id, src])
+
+  const failed = () => setState({ id, tried: tried + 1, loaded: false })
+  return (
+    <div className="still" aria-hidden>
+      {under && under.id !== id && (
+        <img
+          key={under.id}
+          className={under.film ? '' : 'still__blur'}
+          src={under.src}
+          style={under.style}
+          alt=""
+        />
+      )}
+      {src && (
+        <img
+          key={id}
+          className={`${film ? '' : 'still__blur'} ${loaded ? '' : 'is-coming'}`}
+          src={src}
+          style={style}
+          alt=""
+          onError={failed}
+          onLoad={(e) =>
+            isMissing(e.currentTarget) ? failed() : setState({ id, tried, loaded: true })
+          }
+        />
+      )}
+      {src && !film && !small && loaded && <img className="still__art" src={src} alt="" />}
+    </div>
+  )
+}
+
+/** Gives the whole app the colours of the picture on show. */
+function SongLight() {
+  const { track, scene } = useShownSong()
+  const hues = useLook(track.artwork)?.hues
+  const { room, light } = hues?.[scene - 1] ?? hues?.[0] ?? {}
+  useEffect(() => {
+    if (room === undefined || light === undefined) return
+    const { style } = document.documentElement
+    for (const [name, to] of [['--room-h', room], ['--light-h', light]] as const) {
+      // The short way round, or a turn from red to pink would pass through green.
+      const from = Number(style.getPropertyValue(name)) || to
+      const turn = ((((to - from) % 360) + 540) % 360) - 180
+      style.setProperty(name, String(from + turn))
+    }
+  }, [room, light])
+  return null
 }
 
 function PlayingBars() {
@@ -679,9 +788,9 @@ export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number 
       aria-label={active ? 'Pause' : 'Play'}
     >
       {active ? (
-        <Pause size={size * 0.42} fill="#fff" />
+        <Pause size={size * 0.42} fill="currentColor" />
       ) : (
-        <Play size={size * 0.42} fill="#fff" style={{ marginLeft: 2 }} />
+        <Play size={size * 0.42} fill="currentColor" style={{ marginLeft: 2 }} />
       )}
     </button>
   )
@@ -855,6 +964,7 @@ function TrackCard({ track, context }: { track: Track; context: Track[] }) {
   const { currentTrack, isPlaying, togglePlay } = usePlayer()
   const play = usePlayFrom()
   const isCurrent = currentTrack?.id === track.id
+  const { title, by } = songName(track)
   return (
     <div
       className="card"
@@ -864,7 +974,7 @@ function TrackCard({ track, context }: { track: Track; context: Track[] }) {
       }}
     >
       <div className="card__art">
-        <Cover src={track.artwork} alt={track.title} />
+        <Cover src={track.artwork} alt="" />
         <button
           className={`card__play ${isCurrent && isPlaying ? 'is-current' : ''}`}
           onClick={(e) => {
@@ -873,16 +983,20 @@ function TrackCard({ track, context }: { track: Track; context: Track[] }) {
             if (isCurrent) togglePlay()
             else play(track, context)
           }}
-          aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${track.title}`}
+          aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${title}`}
         >
-          {isCurrent && isPlaying ? <Pause size={18} fill="#fff" /> : <Play size={18} fill="#fff" />}
+          {isCurrent && isPlaying ? (
+            <Pause size={18} fill="currentColor" />
+          ) : (
+            <Play size={18} fill="currentColor" />
+          )}
         </button>
       </div>
       <div className="card__title" title={track.title}>
-        {track.title}
+        {title}
       </div>
       <div className="card__sub" title={track.artist}>
-        {track.artist}
+        {by}
       </div>
     </div>
   )
@@ -895,7 +1009,7 @@ function PlaylistCard({ playlist }: { playlist: Playlist }) {
       <div className="card__art">
         <Cover src={playlist.artwork} alt={playlist.name} />
         <button className="card__play" aria-label={`Open ${playlist.name}`}>
-          <Play size={18} fill="#fff" />
+          <Play size={18} fill="currentColor" />
         </button>
       </div>
       <div className="card__title" title={playlist.name}>
@@ -950,6 +1064,7 @@ const TrackRow = memo(function TrackRow({
   const play = usePlayFrom()
   const isCurrent = currentTrack?.id === track.id
   const liked = isLiked(track.id)
+  const { title, by } = songName(track)
   return (
     <div
       className={`trow ${isCurrent ? 'is-current' : ''}`}
@@ -968,7 +1083,7 @@ const TrackRow = memo(function TrackRow({
                 if (isCurrent) togglePlay()
                 else play(track, context)
               }}
-              aria-label={`Play ${track.title}`}
+              aria-label={`Play ${title}`}
             >
               <Play size={13} fill="currentColor" />
             </button>
@@ -981,13 +1096,13 @@ const TrackRow = memo(function TrackRow({
           if (isCoarsePointer()) play(track, context)
         }}
       >
-        <Cover src={track.artwork} alt={track.title} className="trow__art" />
+        <Cover src={track.artwork} alt="" className="trow__art" />
         <div className="trow__meta">
           <div className={`trow__title ${isCurrent ? 'accent' : ''}`} title={track.title}>
-            {track.title}
+            {title}
           </div>
           <div className="trow__artist" title={track.artist}>
-            {track.artist}
+            {by}
           </div>
         </div>
       </div>
@@ -1099,305 +1214,139 @@ export function TrackList({
 
 /* ------------------------------------------------------------------ views */
 
-// Compact "Now Playing" card for the Home rail (mirrors the mockup's bottom-right
-// card). Reuses the global player state; tapping the art opens the full player.
-function HomeNowPlaying() {
-  const {
-    currentTrack,
-    isPlaying,
-    isBuffering,
-    progress,
-    duration,
-    togglePlay,
-    next,
-    prev,
-    toggleLike,
-    isLiked,
-  } = usePlayer()
-  const { setFullscreen } = useUI()
-  const t = currentTrack
-  const dur = duration || t?.duration || 0
-  const liked = t ? isLiked(t.id) : false
-
+// Phones only: they have no sidebar, so these places are reached from here.
+function HomeChips() {
+  const { navigate } = useNav()
+  const { user } = useAuth()
   return (
-    <div className="hmnow">
+    <div className="homechips">
       <button
-        className="hmnow__art"
-        onClick={() => t && setFullscreen(true)}
-        disabled={!t}
-        aria-label="Open full player"
+        className="homechips__you"
+        onClick={() => navigate({ type: 'account' }, 'account')}
+        aria-label="Your account and settings"
       >
-        <Cover src={t?.artworkLarge} fallbackSrc={t?.artwork} alt={t?.title || ''} />
+        {user?.picture ? <img src={user.picture} alt="" /> : <CircleUser size={20} />}
       </button>
-      <div className="hmnow__meta">
-        <span className="hmnow__title" title={t?.title}>
-          {t?.title || 'Nothing playing'}
-        </span>
-        <span className="hmnow__artist" title={t?.artist}>
-          {t?.artist || 'Pick a song to start'}
-        </span>
-      </div>
-      <div className="hmnow__bar">
-        <span style={{ width: dur ? `${Math.min(100, (progress / dur) * 100)}%` : '0%' }} />
-      </div>
-      <div className="hmnow__ctrls">
-        <button className="pbtn" onClick={prev} disabled={!t} aria-label="Previous">
-          <SkipBack size={18} fill="currentColor" />
-        </button>
-        <button
-          className="hmnow__play"
-          onClick={togglePlay}
-          disabled={!t}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
-        >
-          {isBuffering ? (
-            <span className="spinner spinner--sm" />
-          ) : isPlaying ? (
-            <Pause size={20} fill="#0f1115" />
-          ) : (
-            <Play size={20} fill="#0f1115" style={{ marginLeft: 2 }} />
-          )}
-        </button>
-        <button className="pbtn" onClick={next} disabled={!t} aria-label="Next">
-          <SkipForward size={18} fill="currentColor" />
-        </button>
-        <button
-          className={`pbtn ${liked ? 'on' : ''}`}
-          onClick={() => t && toggleLike(t)}
-          disabled={!t}
-          aria-label="Like"
-        >
-          <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
-        </button>
-      </div>
+      <button onClick={() => navigate({ type: 'hindi' })}>Bollywood</button>
+      <button onClick={() => navigate({ type: 'hollywood' })}>Hollywood</button>
+      <button onClick={() => navigate({ type: 'artists' })}>Artists</button>
+      <button onClick={() => navigate({ type: 'podcasts' })}>Podcasts</button>
     </div>
+  )
+}
+
+function HomeHero() {
+  const { track } = useShownSong()
+  const { currentTrack, isPlaying, isBuffering, togglePlay, playRadio, toggleLike, isLiked } =
+    usePlayer()
+  const current = currentTrack?.id === track.id
+  const liked = isLiked(track.id)
+  const { title, by } = songName(track)
+  return (
+    <section className="hmhero">
+      <h1
+        // Film titles run from "Pal" to a whole sentence.
+        className={`hmhero__title ${title.length > 38 ? 'is-long' : title.length > 18 ? 'is-mid' : ''}`}
+        title={track.title}
+      >
+        {title}
+      </h1>
+      <p className="hmhero__by">{by}</p>
+      <div className="hmhero__actions">
+        <button className="hmhero__play" onClick={() => (current ? togglePlay() : playRadio(track))}>
+          {current && isBuffering ? (
+            <span className="spinner spinner--sm" />
+          ) : current && isPlaying ? (
+            <Pause size={20} fill="currentColor" />
+          ) : (
+            <Play size={20} fill="currentColor" />
+          )}
+          {current && isPlaying ? 'Pause' : 'Play'}
+        </button>
+        <button
+          className={`hmhero__btn ${liked ? 'on' : ''}`}
+          onClick={() => toggleLike(track)}
+          aria-label={liked ? 'Unlike' : 'Like'}
+        >
+          <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+        </button>
+        <AddToPlaylistButton track={track} className="hmhero__btn" iconSize={20} />
+      </div>
+    </section>
   )
 }
 
 function HomeView() {
   const { navigate, browse, setQuery } = useNav()
-  const {
-    playContext,
-    playRadio,
-    toggleLike,
-    isLiked,
-    currentTrack,
-    isPlaying,
-    togglePlay,
-    recent,
-    getStats,
-  } = usePlayer()
+  const { recent, getStats } = usePlayer()
   const [stats] = useState(() => getStats())
-  const [trending, setTrending] = useState<Track[]>([])
   const [playlists, setPlaylists] = useState<Playlist[]>([])
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setErr(null)
-    ;(async () => {
-      // Primary feed = Audius trending (free + unlimited). If every node is down
-      // or it returns nothing, fall back to a YouTube "popular" feed so Home
-      // always has music instead of an error.
-      let tracks: Track[] = []
-      try {
-        tracks = await fetchTrending()
-      } catch {
-        /* fall through to YouTube */
-      }
-      if (cancelled) return
-      if (!tracks.length) {
-        try {
-          // 1-unit videos.list?chart=mostPopular feed (no 100-unit search).
-          tracks = await fetchPopular()
-        } catch {
-          /* ignore */
-        }
-        if (cancelled) return
-      }
-      if (!tracks.length) {
-        setErr('Could not load music right now.')
-        setLoading(false)
-        return
-      }
-      setTrending(tracks)
-      setLoading(false)
-      // Popular playlists are an Audius-only bonus row — best-effort, never blocks.
-      fetchTrendingPlaylists()
-        .then((p) => !cancelled && setPlaylists(p))
-        .catch(() => {})
-    })()
+    // Popular playlists are an Audius-only bonus row — best-effort, never blocks.
+    fetchTrendingPlaylists()
+      .then((p) => !cancelled && setPlaylists(p))
+      .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [attempt])
-
-  if (loading) return <Loading label="Loading your music" />
-  if (err && !trending.length)
-    return <ErrorState message={err} onRetry={() => setAttempt((n) => n + 1)} />
-
-  const hero = trending[0]
-  const heroLiked = hero ? isLiked(hero.id) : false
-  const heroCurrent = !!hero && currentTrack?.id === hero.id
-  const heroPlaying = heroCurrent && isPlaying
-  const albums = trending.slice(1, 5)
-  const listRows = trending.slice(0, 8)
+  }, [])
 
   return (
     <div className="view home">
-      <div className="home__grid">
-        <div className="home__main">
-          {hero && (
-            <section className="hmhero">
-              <div
-                className="hmhero__img"
-                // YouTube answers for a missing large picture with a grey one.
-                style={{
-                  backgroundImage:
-                    hero.source === 'youtube'
-                      ? `url(${hero.artwork})`
-                      : `url(${hero.artworkLarge}), url(${hero.artwork})`,
-                }}
-                aria-hidden
-              />
-              <div className="hmhero__veil" />
-              <div className="hmhero__content">
-                <span className="hmhero__eyebrow">
-                  <Disc3 size={14} /> Featured today
-                </span>
-                <h1 className="hmhero__title" title={hero.title}>
-                  {hero.title}
-                </h1>
-                <div className="hmhero__stats">
-                  <span>{trending.length} Songs</span>
-                  <span className="hmhero__dot" />
-                  <span>{fmtCount(hero.favoriteCount)} Favorites</span>
-                  <span className="hmhero__dot" />
-                  <span>{fmtCount(hero.playCount)} Plays</span>
-                </div>
-                <p className="hmhero__desc">
-                  {hero.genre ? `${hero.genre} · ` : ''}A fresh mix of what&rsquo;s trending on Synapz
-                  right now — hand-picked from {hero.artist} and more. Hit play to dive in.
-                </p>
-                <div className="hmhero__actions">
-                  <button
-                    className="hmhero__play"
-                    onClick={() => (heroCurrent ? togglePlay() : playContext(trending, hero.id, 'Trending'))}
-                  >
-                    {heroPlaying ? (
-                      <Pause size={18} fill="#fff" />
-                    ) : (
-                      <Play size={18} fill="#fff" style={{ marginLeft: 2 }} />
-                    )}
-                    {heroPlaying ? 'Pause' : 'Play Now'}
-                  </button>
-                  <button
-                    className={`hmhero__like ${heroLiked ? 'on' : ''}`}
-                    onClick={() => toggleLike(hero)}
-                    aria-label={heroLiked ? 'Unlike' : 'Like'}
-                  >
-                    <Heart size={18} fill={heroLiked ? 'currentColor' : 'none'} />
-                  </button>
-                </div>
-              </div>
-            </section>
-          )}
+      <div className="home__still">
+        <SongStill />
+      </div>
+      <HomeChips />
+      <HomeHero />
 
-          <div className="sub-head">
-            <h3>Top Albums</h3>
-            <button className="section__all" onClick={browse}>
-              Show all
-            </button>
+      <MadeForYou />
+
+      {recent.length > 0 && (
+        <Section title="Played recently">
+          {recent.slice(0, 12).map((t) => (
+            <TrackCard key={t.id} track={t} context={recent} />
+          ))}
+        </Section>
+      )}
+
+      <Section title="New in Bollywood" onShowAll={() => navigate({ type: 'hindi' })}>
+        {NEW_IN_BOLLYWOOD.map((t) => (
+          <TrackCard key={t.id} track={t} context={NEW_IN_BOLLYWOOD} />
+        ))}
+      </Section>
+
+      {stats.topArtists.length > 0 && (
+        <div className="section">
+          <div className="section__head">
+            <h2>Your top artists</h2>
           </div>
-          <div className="hmtop">
-            {albums.map((t) => (
-              <TrackCard key={t.id} track={t} context={trending} />
+          <div className="artist-chips">
+            {stats.topArtists.slice(0, 8).map((a) => (
+              <button
+                className="artist-chip"
+                key={a.artist}
+                onClick={() => {
+                  setQuery(a.artist)
+                  navigate({ type: 'search' }, 'browse')
+                }}
+              >
+                <span className="artist-chip__name">{a.artist}</span>
+                <span className="artist-chip__count">{a.count} plays</span>
+              </button>
             ))}
           </div>
-
-          <MadeForYou />
-
-          {recent.length > 0 && (
-            <Section title="Jump back in">
-              {recent.slice(0, 10).map((t) => (
-                <TrackCard key={t.id} track={t} context={recent} />
-              ))}
-            </Section>
-          )}
-
-          {stats.topArtists.length > 0 && (
-            <div className="section">
-              <div className="section__head">
-                <h2>Your top artists</h2>
-              </div>
-              <div className="artist-chips">
-                {stats.topArtists.slice(0, 8).map((a) => (
-                  <button
-                    className="artist-chip"
-                    key={a.artist}
-                    onClick={() => {
-                      setQuery(a.artist)
-                      navigate({ type: 'search' }, 'browse')
-                    }}
-                  >
-                    <span className="artist-chip__name">{a.artist}</span>
-                    <span className="artist-chip__count">{a.count} plays</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {playlists.length > 0 && (
-            <Section title="Popular playlists" onShowAll={browse}>
-              {playlists.slice(0, 10).map((p) => (
-                <PlaylistCard key={p.id} playlist={p} />
-              ))}
-            </Section>
-          )}
         </div>
+      )}
 
-        <aside className="home__side">
-          <section className="hmpl">
-            <div className="hmpl__head">
-              <h3>Play Lists</h3>
-              <button className="section__all" onClick={browse}>
-                More
-              </button>
-            </div>
-            <div className="hmpl__list">
-              {listRows.map((t, i) => {
-                const cur = currentTrack?.id === t.id
-                return (
-                  <button
-                    key={t.id}
-                    className={`plrow ${cur ? 'is-current' : ''}`}
-                    onClick={() => (cur ? togglePlay() : playRadio(t))}
-                  >
-                    <span className="plrow__num">{String(i + 1).padStart(2, '0')}</span>
-                    <Cover src={t.artwork} alt={t.title} className="plrow__art" />
-                    <span className="plrow__meta">
-                      <b title={t.title}>{t.title}</b>
-                      <i title={t.artist}>{t.artist}</i>
-                    </span>
-                    <span className="plrow__play" aria-hidden>
-                      {cur && isPlaying ? (
-                        <Pause size={15} fill="#fff" />
-                      ) : (
-                        <Play size={15} fill="#fff" style={{ marginLeft: 1 }} />
-                      )}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-          <HomeNowPlaying />
-        </aside>
-      </div>
+      {playlists.length > 0 && (
+        <Section title="Popular playlists" onShowAll={browse}>
+          {playlists.slice(0, 10).map((p) => (
+            <PlaylistCard key={p.id} playlist={p} />
+          ))}
+        </Section>
+      )}
     </div>
   )
 }
@@ -1806,7 +1755,7 @@ function SearchView() {
         <MobileSearchField />
         <div className="head-block">
           <div className="head-block__text">
-            <span className="eyebrow">Explore · every language &amp; genre</span>
+            <span className="eyebrow">Search by song or artist, or paste a Spotify link</span>
             <h1 className="big-title">Browse all</h1>
           </div>
         </div>
@@ -1835,11 +1784,11 @@ function SearchView() {
             <h2>Stations on Audius</h2>
           </div>
           <div className="tilegrid">
-            {GENRES.map((g) => (
+            {GENRES.map((g, i) => (
               <button
                 key={g.genre}
                 className="tile"
-                style={{ background: g.color }}
+                style={{ background: TILE_COLORS[(i + 5) % TILE_COLORS.length] }}
                 onClick={() => navigate({ type: 'genre', genre: g.genre, name: g.name }, 'browse')}
               >
                 <span>{g.name}</span>
@@ -2384,9 +2333,9 @@ function RadioView() {
               </span>
               <span className="radiocard__play" aria-hidden>
                 {cur && isPlaying ? (
-                  <Pause size={16} fill="#fff" />
+                  <Pause size={16} fill="currentColor" />
                 ) : (
-                  <Play size={16} fill="#fff" style={{ marginLeft: 1 }} />
+                  <Play size={16} fill="currentColor" style={{ marginLeft: 1 }} />
                 )}
               </span>
             </button>
@@ -2796,8 +2745,8 @@ function SharedAddBox({
           <div className="shadd__row" key={t.id}>
             <Cover src={t.artwork} alt={t.title} className="shadd__art" />
             <span className="shadd__meta">
-              <b title={t.title}>{t.title}</b>
-              <i title={t.artist}>{t.artist}</i>
+              <b title={t.title}>{songName(t).title}</b>
+              <i title={t.artist}>{songName(t).by}</i>
             </span>
             <button
               className="shadd__add"
@@ -2953,7 +2902,7 @@ function LibraryView() {
               <div className="card__art">
                 <Cover src={p.tracks[0]?.artwork} alt={p.name} />
                 <button className="card__play" aria-label={`Open ${p.name}`}>
-                  <Play size={18} fill="#fff" />
+                  <Play size={18} fill="currentColor" />
                 </button>
               </div>
               <div className="card__title" title={p.name}>
@@ -2968,7 +2917,7 @@ function LibraryView() {
       )}
       <header className="phead">
         <div className="phead__cover phead__cover--liked">
-          <Heart size={64} fill="#fff" />
+          <Heart size={64} fill="currentColor" />
         </div>
         <div className="phead__meta">
           <span className="phead__type">Playlist</span>
@@ -3039,7 +2988,7 @@ function ThemePicker() {
   return (
     <section className="section">
       <div className="section__head">
-        <h2>Accent colour</h2>
+        <h2>Colour</h2>
       </div>
       <div className="themepick">
         {THEMES.map((t) => (
@@ -3055,6 +3004,11 @@ function ThemePicker() {
           </button>
         ))}
       </div>
+      <p className="setnote">
+        {accent === 'crimson'
+          ? 'The app takes its colours from the song that’s playing.'
+          : 'The app stays in this colour. Pick the first one to follow the song.'}
+      </p>
     </section>
   )
 }
@@ -3462,14 +3416,14 @@ function AccountView() {
           <button className="fav" onClick={() => playRadio(fav.track)}>
             <Cover src={fav.track.artwork} alt={fav.track.title} className="fav__art" />
             <div className="fav__meta">
-              <span className="fav__title">{fav.track.title}</span>
-              <span className="fav__sub">{fav.track.artist}</span>
+              <span className="fav__title">{songName(fav.track).title}</span>
+              <span className="fav__sub">{songName(fav.track).by}</span>
               <span className="fav__count">
                 <TrendingUp size={13} /> Played {fav.count} time{fav.count > 1 ? 's' : ''}
               </span>
             </div>
             <span className="fav__play">
-              <Play size={20} fill="#fff" />
+              <Play size={20} fill="currentColor" />
             </span>
           </button>
         </section>
@@ -3520,8 +3474,8 @@ function AccountView() {
                 <div className="trow__main">
                   <Cover src={x.track.artwork} alt={x.track.title} className="trow__art" />
                   <div className="trow__meta">
-                    <div className="trow__title">{x.track.title}</div>
-                    <div className="trow__artist">{x.track.artist}</div>
+                    <div className="trow__title">{songName(x.track).title}</div>
+                    <div className="trow__artist">{songName(x.track).by}</div>
                   </div>
                 </div>
                 <div className="trow__plays">{x.count} plays</div>
@@ -3568,35 +3522,34 @@ function AccountView() {
 
 /* --------------------------------------------------------------- sidebar */
 
-// The sidebar's primary nav, as data — so the header count is derived from it
-// rather than typed alongside it and left to drift.
+// The sidebar's primary nav.
 const MENU_ITEMS: { icon: typeof Home; label: string; section: string; view: View }[] = [
   { icon: Home, label: 'Home', section: 'home', view: { type: 'home' } },
   { icon: Clapperboard, label: 'Bollywood', section: 'hindi', view: { type: 'hindi' } },
   { icon: Film, label: 'Hollywood', section: 'hollywood', view: { type: 'hollywood' } },
   { icon: Mic2, label: 'Artists', section: 'artists', view: { type: 'artists' } },
-  { icon: Heart, label: 'Liked Songs', section: 'song', view: { type: 'library' } },
   { icon: Podcast, label: 'Podcasts', section: 'podcasts', view: { type: 'podcasts' } },
   { icon: Users, label: 'Friends', section: 'friends', view: { type: 'friends' } },
-  { icon: HardDrive, label: 'Local files', section: 'local', view: { type: 'local' } },
-  { icon: Sparkles, label: 'Your Recap', section: 'recap', view: { type: 'recap' } },
 ]
 
 function NavItem({
   icon: Icon,
   label,
   active,
+  count,
   onClick,
 }: {
   icon: typeof Home
   label: string
   active: boolean
+  count?: number
   onClick: () => void
 }) {
   return (
     <button className={`navitem ${active ? 'active' : ''}`} onClick={onClick}>
       <Icon size={20} />
       <span className="navitem__label">{label}</span>
+      {!!count && <span className="navitem__count">{count}</span>}
     </button>
   )
 }
@@ -3605,6 +3558,7 @@ function Sidebar() {
   const { section, navigate, query, setQuery, view } = useNav()
   const { user, logout, openAuth } = useAuth()
   const { playlists, createPlaylist } = usePlaylists()
+  const { liked } = usePlayer()
   const [creating, setCreating] = useState(false)
   const [plName, setPlName] = useState('')
 
@@ -3658,90 +3612,88 @@ function Sidebar() {
         <span className="brand__name">Synapz</span>
       </div>
 
-      <div className="search">
-        <SearchIcon size={16} />
-        <input
-          value={query}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search or paste a Spotify link"
-          spellCheck={false}
-        />
-      </div>
+      <div className="sidebar__scroll">
+        <nav className="nav">
+          <label className="navitem navitem--search" title="Search, or paste a Spotify link">
+            <SearchIcon size={20} />
+            <input
+              value={query}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search"
+              aria-label="Search or paste a Spotify link"
+              spellCheck={false}
+            />
+          </label>
+          {MENU_ITEMS.map((item) => (
+            <NavItem
+              key={item.section}
+              icon={item.icon}
+              label={item.label}
+              active={section === item.section}
+              onClick={() => navigate(item.view, item.section)}
+            />
+          ))}
+        </nav>
 
-      <div className="menu-label">
-        <span>Menu</span>
-        {/* Derived, never typed in: the previous hardcoded count already read
-            "6" against seven entries because it wasn't updated with the nav. */}
-        <span className="menu-label__n">{MENU_ITEMS.length}</span>
-      </div>
-      <nav className="nav">
-        {MENU_ITEMS.map((item) => (
+        <h3 className="sidebar__head">Your library</h3>
+        <nav className="nav">
           <NavItem
-            key={item.section}
-            icon={item.icon}
-            label={item.label}
-            active={section === item.section}
-            onClick={() => navigate(item.view, item.section)}
+            icon={Heart}
+            label="Liked Songs"
+            count={liked.length}
+            active={section === 'song'}
+            onClick={() => navigate({ type: 'library' })}
           />
-        ))}
-      </nav>
-
-      <div className="menu-label">
-        <span>Playlists</span>
-        <button
-          className="menu-label__add"
-          onClick={() => setCreating((v) => !v)}
-          aria-label="Create playlist"
-          title="Create playlist"
-        >
-          <Plus size={15} />
-        </button>
-      </div>
-      {creating && (
-        <div className="sb-create">
-          <input
-            autoFocus
-            value={plName}
-            onChange={(e) => setPlName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitCreate()
-              if (e.key === 'Escape') {
-                setCreating(false)
-                setPlName('')
-              }
-            }}
-            placeholder="Playlist name"
-            spellCheck={false}
+          <NavItem
+            icon={HardDrive}
+            label="Local files"
+            active={section === 'local'}
+            onClick={() => navigate({ type: 'local' })}
           />
-          <button className="sb-create__ok" onClick={submitCreate} aria-label="Create playlist">
-            <Check size={15} />
-          </button>
-        </div>
-      )}
-      <nav className="nav sb-pls">
-        {playlists.length === 0 && !creating && (
-          <button className="sb-pls__empty" onClick={() => setCreating(true)}>
-            <Plus size={15} /> New playlist
-          </button>
+          {playlists.map((p) => (
+            <button
+              key={p.id}
+              className={`navitem ${
+                view.type === 'myplaylist' && view.id === p.id ? 'active' : ''
+              }`}
+              onClick={() => navigate({ type: 'myplaylist', id: p.id })}
+            >
+              <Cover src={p.tracks[0]?.artwork} alt="" className="navitem__art" />
+              <span className="navitem__label" title={p.name}>
+                {p.name}
+              </span>
+              <span className="navitem__count">{p.tracks.length}</span>
+            </button>
+          ))}
+          {!creating && (
+            <button className="navitem" onClick={() => setCreating(true)}>
+              <Plus size={20} />
+              <span className="navitem__label">New playlist</span>
+            </button>
+          )}
+        </nav>
+        {creating && (
+          <div className="sb-create">
+            <input
+              autoFocus
+              value={plName}
+              onChange={(e) => setPlName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitCreate()
+                if (e.key === 'Escape') {
+                  setCreating(false)
+                  setPlName('')
+                }
+              }}
+              placeholder="Playlist name"
+              spellCheck={false}
+            />
+            <button className="sb-create__ok" onClick={submitCreate} aria-label="Create playlist">
+              <Check size={15} />
+            </button>
+          </div>
         )}
-        {playlists.map((p) => (
-          <button
-            key={p.id}
-            className={`navitem navitem--pl ${
-              view.type === 'myplaylist' && view.id === p.id ? 'active' : ''
-            }`}
-            onClick={() => navigate({ type: 'myplaylist', id: p.id })}
-          >
-            <ListMusic size={18} />
-            <span className="navitem__label" title={p.name}>
-              {p.name}
-            </span>
-            <span className="navitem__count">{p.tracks.length}</span>
-          </button>
-        ))}
-      </nav>
-
-      <div className="sidebar__spacer" />
+      </div>
 
       <InstallButton />
 
@@ -3818,56 +3770,57 @@ function VolumeIcon({ volume, muted }: { volume: number; muted: boolean }) {
 
 /* ---------------------------------------------------- lyrics (synced) */
 
-function LyricsPanel({ karaoke = false }: { karaoke?: boolean }) {
-  const { currentTrack, progress, seek } = usePlayer()
-  const [lyrics, setLyrics] = useState<Lyrics | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [roman, setRoman] = useState(false)
-  const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
+// The romanised line stands under each Hindi one, for whoever can't read it.
+function LyricText({ text }: { text: string }) {
+  return (
+    <>
+      <span>{text}</span>
+      {hasDevanagari(text) && <small>{romanize(text)}</small>}
+    </>
+  )
+}
+
+function useLyrics(): { lyrics: Lyrics | null; loading: boolean; activeIdx: number } {
+  const { currentTrack, progress } = usePlayer()
+  const [found, setFound] = useState<{ id: string; lyrics: Lyrics | null }>()
   const trackId = currentTrack?.id
 
   useEffect(() => {
-    if (!currentTrack) {
-      setLyrics(null)
-      return
-    }
-    let cancelled = false
-    setLoading(true)
-    setLyrics(null)
-    fetchLyrics(currentTrack).then((l) => {
-      if (!cancelled) {
-        setLyrics(l)
-        setLoading(false)
-      }
-    })
+    if (!currentTrack) return
+    let live = true
+    fetchLyrics(currentTrack).then((lyrics) => live && setFound({ id: currentTrack.id, lyrics }))
     return () => {
-      cancelled = true
+      live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackId])
 
-  const synced = lyrics?.synced || null
-  const activeIdx = synced ? activeLineIndex(synced, progress) : -1
-  const hasHindi = synced
-    ? synced.some((l) => hasDevanagari(l.text))
-    : hasDevanagari(lyrics?.plain || '')
-  const tx = (s: string) => (roman ? romanize(s) : s)
+  const lyrics = found && found.id === trackId ? found.lyrics : null
+  return {
+    lyrics,
+    loading: !!trackId && found?.id !== trackId,
+    activeIdx: lyrics?.synced ? activeLineIndex(lyrics.synced, progress) : -1,
+  }
+}
+
+function LyricsPanel() {
+  const { currentTrack, seek } = usePlayer()
+  const { lyrics, loading, activeIdx } = useLyrics()
+  const boxRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (activeIdx < 0) return
     // Not scrollIntoView: that scrolls every ancestor too, and takes the player's
     // own controls off the screen with it.
-    const line = lineRefs.current[activeIdx]
-    const box = line?.closest('.lyrics')
+    const box = boxRef.current
+    const line = box?.children[activeIdx] as HTMLElement | undefined
     if (!line || !box) return
     const gap = line.getBoundingClientRect().top - box.getBoundingClientRect().top
-    box.scrollTo({
-      top: box.scrollTop + gap - (box.clientHeight - line.clientHeight) / 2,
-      behavior: 'smooth',
-    })
+    // The line before it stays in view.
+    box.scrollTo({ top: box.scrollTop + gap - 64, behavior: 'smooth' })
   }, [activeIdx])
 
-  if (!currentTrack) return <div className="lyrics lyrics--empty">Nothing playing.</div>
+  if (!currentTrack)
+    return <div className="lyrics lyrics--empty">Play a song and its words show up here.</div>
   if (loading)
     return (
       <div className="lyrics lyrics--empty">
@@ -3875,36 +3828,20 @@ function LyricsPanel({ karaoke = false }: { karaoke?: boolean }) {
       </div>
     )
   if (lyrics?.instrumental)
-    return <div className="lyrics lyrics--empty">🎵 This track is instrumental.</div>
-  if (!lyrics) return <div className="lyrics lyrics--empty">No lyrics found for this track.</div>
+    return <div className="lyrics lyrics--empty">This track is instrumental.</div>
+  if (!lyrics) return <div className="lyrics lyrics--empty">No lyrics found for this song.</div>
 
-  const romanBtn = hasHindi ? (
-    <button
-      className={`lyrics__roman ${roman ? 'on' : ''}`}
-      onClick={() => setRoman((r) => !r)}
-      title="Show Hindi lyrics in English letters"
-    >
-      {roman ? 'Hindi' : 'Romanize'}
-    </button>
-  ) : null
-
-  if (synced) {
+  if (lyrics.synced) {
     return (
-      <div className={`lyrics lyrics--synced ${karaoke ? 'lyrics--karaoke' : ''}`}>
-        {romanBtn}
-        {synced.map((line, i) => (
+      <div className="lyrics lyrics--synced" ref={boxRef}>
+        {lyrics.synced.map((line, i) => (
           <p
             key={i}
-            ref={(el) => {
-              lineRefs.current[i] = el
-            }}
-            className={`lyrics__line ${i === activeIdx ? 'is-active' : ''} ${
-              i < activeIdx ? 'is-past' : ''
-            }`}
+            className={`lyrics__line ${i === activeIdx ? 'is-active' : ''}`}
             onClick={() => seek(line.time)}
             title="Jump to this line"
           >
-            {tx(line.text) || '♪'}
+            {line.text ? <LyricText text={line.text} /> : '♪'}
           </p>
         ))}
         <div className="lyrics__src">Lyrics via lrclib.net</div>
@@ -3913,10 +3850,9 @@ function LyricsPanel({ karaoke = false }: { karaoke?: boolean }) {
   }
   return (
     <div className="lyrics lyrics--plain">
-      {romanBtn}
-      {(roman ? romanize(lyrics.plain!) : lyrics.plain!).split('\n').map((ln, i) => (
+      {lyrics.plain!.split('\n').map((ln, i) => (
         <p key={i} className="lyrics__line lyrics__line--plain">
-          {ln || ' '}
+          {ln ? <LyricText text={ln} /> : ' '}
         </p>
       ))}
       <div className="lyrics__src">Lyrics via lrclib.net · not time-synced</div>
@@ -3947,6 +3883,7 @@ function QueueRow({
   onDrop?: () => void
   onDragEnd?: () => void
 }) {
+  const { title, by } = songName(track)
   return (
     <div
       className={`qrow ${playing ? 'is-playing' : ''} ${draggable ? 'qrow--drag' : ''}`}
@@ -3962,13 +3899,13 @@ function QueueRow({
           <GripVertical size={14} />
         </span>
       )}
-      <Cover src={track.artwork} alt={track.title} className="qrow__art" />
+      <Cover src={track.artwork} alt="" className="qrow__art" />
       <div className="qrow__meta">
         <div className="qrow__title" title={track.title}>
-          {track.title}
+          {title}
         </div>
         <div className="qrow__artist" title={track.artist}>
-          {track.artist}
+          {by}
         </div>
       </div>
       {playing ? (
@@ -4082,22 +4019,39 @@ function QueueList() {
   )
 }
 
-function QueuePanel() {
-  const { queueOpen, setQueueOpen } = useUI()
-  if (!queueOpen) return null
+/**
+ * Lyrics and Up next. Wide windows keep it beside the page; elsewhere, and in
+ * the full-screen player, a button opens it on top (`onClose`).
+ */
+function SidePanel({ onClose }: { onClose?: () => void }) {
+  const { panelTab, setPanelTab, setFullscreen } = useUI()
+  const { view } = useNav()
   return (
-    <aside className="queuepanel">
-      <div className="queuepanel__head">
-        <h3>
-          <ListMusic size={16} /> Queue
-        </h3>
-        <button className="dots" onClick={() => setQueueOpen(false)} aria-label="Close queue">
-          <X size={16} />
+    <aside className="panel" aria-label="Lyrics and up next">
+      {/* Home already has the picture across the top. */}
+      {!onClose && view.type !== 'home' && (
+        <button
+          className="panel__still"
+          onClick={() => setFullscreen(true)}
+          aria-label="Open the full-screen player"
+        >
+          <SongStill />
         </button>
+      )}
+      <div className="panel__tabs">
+        <button className={panelTab === 'lyrics' ? 'on' : ''} onClick={() => setPanelTab('lyrics')}>
+          Lyrics
+        </button>
+        <button className={panelTab === 'queue' ? 'on' : ''} onClick={() => setPanelTab('queue')}>
+          Up next
+        </button>
+        {onClose && (
+          <button className="panel__close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        )}
       </div>
-      <div className="queuepanel__scroll">
-        <QueueList />
-      </div>
+      <div className="panel__body">{panelTab === 'lyrics' ? <LyricsPanel /> : <QueueList />}</div>
     </aside>
   )
 }
@@ -4254,515 +4208,336 @@ function ExtrasMenu({ onClose }: { onClose: () => void }) {
 
 /* ------------------------------------------------ full-screen now playing */
 
-// Audio-reactive bars for the full-screen player. Uses the real Web Audio
-// analyser for Audius / yt-dlp tracks; falls back to a procedural animation for
-// YouTube-IFrame tracks (whose audio isn't exposed to Web Audio).
-// Procedural bar visualizer for the full-screen player. Deliberately does NOT tap
-// the audio graph (createMediaElementSource taints cross-origin streams and can
-// silence Audius / radio), so it's purely a motion effect synced to play/pause.
-function Visualizer() {
-  const { isPlaying } = usePlayer()
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const rafRef = useRef<number | undefined>(undefined)
-  const playingRef = useRef(isPlaying)
-  playingRef.current = isPlaying
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    const BARS = 32
-    const phase = Array.from({ length: BARS }, (_, i) => i * 0.4)
-    let t = 0
-    const render = () => {
-      rafRef.current = requestAnimationFrame(render)
-      const w = canvas.width
-      const h = canvas.height
-      ctx.clearRect(0, 0, w, h)
-      t += playingRef.current ? 0.09 : 0.012
-      const bw = w / BARS
-      for (let i = 0; i < BARS; i++) {
-        const v = playingRef.current
-          ? (Math.sin(t + phase[i]) * 0.5 + 0.5) * (0.55 + 0.45 * Math.sin(t * 0.5 + i)) * 0.85 + 0.06
-          : 0.04
-        const bh = Math.max(2, Math.min(1, v) * h)
-        const grad = ctx.createLinearGradient(0, h, 0, h - bh)
-        grad.addColorStop(0, '#b00d22')
-        grad.addColorStop(1, '#ff5066')
-        ctx.fillStyle = grad
-        ctx.fillRect(i * bw + bw * 0.18, h - bh, bw * 0.64, bh)
-      }
-    }
-    render()
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    }
-  }, [])
-
-  return <canvas ref={canvasRef} className="viz" width={560} height={84} aria-hidden />
-}
-
-function NowPlaying() {
-  const { fullscreen, setFullscreen, fsTab, setFsTab } = useUI()
+function Transport({ big }: { big?: boolean }) {
   const {
     currentTrack,
     isPlaying,
     isBuffering,
-    progress,
-    duration,
     togglePlay,
     next,
     prev,
-    seek,
     shuffle,
     repeat,
     toggleShuffle,
     cycleRepeat,
-    toggleLike,
-    isLiked,
-    volume,
-    muted,
-    setVolume,
-    toggleMute,
-    live,
     queue,
     userQueue,
   } = usePlayer()
-  const [extrasOpen, setExtrasOpen] = useState(false)
-  const [karaoke, setKaraoke] = useState(false)
+  const size = big ? 24 : 20
+  return (
+    <div className={`transport ${big ? 'transport--big' : ''}`}>
+      <button
+        className={`pbtn ${shuffle ? 'on' : ''}`}
+        onClick={toggleShuffle}
+        aria-label="Shuffle"
+        aria-pressed={shuffle}
+      >
+        <Shuffle size={size - 2} />
+      </button>
+      <button className="pbtn" onClick={prev} aria-label="Previous">
+        <SkipBack size={size} fill="currentColor" />
+      </button>
+      <button
+        className="pplay"
+        onClick={togglePlay}
+        disabled={!currentTrack && !userQueue.length && !queue.length}
+        aria-label={isPlaying ? 'Pause' : 'Play'}
+      >
+        {isBuffering ? (
+          <span className="spinner spinner--sm" />
+        ) : isPlaying ? (
+          <Pause size={size + 2} fill="currentColor" />
+        ) : (
+          <Play size={size + 2} fill="currentColor" style={{ marginLeft: 2 }} />
+        )}
+      </button>
+      <button className="pbtn" onClick={next} aria-label="Next">
+        <SkipForward size={size} fill="currentColor" />
+      </button>
+      <button
+        className={`pbtn ${repeat !== 'off' ? 'on' : ''}`}
+        onClick={cycleRepeat}
+        aria-label={`Repeat: ${repeat}`}
+      >
+        {repeat === 'one' ? <Repeat1 size={size - 2} /> : <Repeat size={size - 2} />}
+      </button>
+    </div>
+  )
+}
+
+function SeekBar() {
+  const { currentTrack, progress, duration, seek, live } = usePlayer()
+  // A live station has no end to show and can't be seeked.
+  const dur = live ? 0 : duration || currentTrack?.duration || 0
+  return (
+    <input
+      className="range range--seek"
+      type="range"
+      min={0}
+      max={dur || 0}
+      step={0.5}
+      value={Math.min(progress, dur || 0)}
+      disabled={live || !currentTrack}
+      onChange={(e) => seek(Number(e.target.value))}
+      style={fill(dur ? (progress / dur) * 100 : 0)}
+      aria-label="Seek"
+      aria-valuetext={live ? 'Live' : `${fmtTime(progress)} of ${fmtTime(dur)}`}
+    />
+  )
+}
+
+function VolumeControl() {
+  const { volume, muted, setVolume, toggleMute } = usePlayer()
+  return (
+    <div className="volume">
+      <button className="pbtn" onClick={toggleMute} aria-label="Mute" aria-pressed={muted}>
+        <VolumeIcon volume={volume} muted={muted} />
+      </button>
+      <input
+        className="range range--vol"
+        type="range"
+        min={0}
+        max={100}
+        value={muted ? 0 : volume}
+        onChange={(e) => setVolume(Number(e.target.value))}
+        style={fill(muted ? 0 : volume)}
+        aria-label="Volume"
+      />
+    </div>
+  )
+}
+
+function ExtrasButton() {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="extras">
+      <button
+        className={`pbtn ${open ? 'on' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Playback settings"
+        aria-expanded={open}
+        title="Sleep timer, speed & crossfade"
+      >
+        <Ellipsis size={20} />
+      </button>
+      {open && <ExtrasMenu onClose={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+function LikeButton({ track }: { track: Track | null }) {
+  const { toggleLike, isLiked } = usePlayer()
+  const liked = !!track && isLiked(track.id)
+  return (
+    <button
+      className={`pbtn ${liked ? 'on' : ''}`}
+      disabled={!track}
+      onClick={() => track && toggleLike(track)}
+      aria-label={liked ? 'Unlike' : 'Like'}
+    >
+      <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+    </button>
+  )
+}
+
+/** The song's own frames along its timeline, each where it is from, to jump to. */
+function Scenes() {
+  const { currentTrack, progress, duration, seek, live } = usePlayer()
+  const { scene } = useShownSong()
+  const dur = live ? 0 : duration || currentTrack?.duration || 0
+  const film = !!dur && !!frameUrl(currentTrack?.artwork, 1, 'mq')
+  return (
+    <div className={`scenes ${film ? '' : 'scenes--plain'}`}>
+      {film &&
+        [1, 2, 3].map((n) => (
+          <button
+            key={n}
+            className={`scenes__cue ${n === scene ? 'on' : ''}`}
+            style={{ left: `${n * 25}%` }}
+            onClick={() => seek((dur * n) / 4)}
+            aria-label={`Go to ${fmtTime((dur * n) / 4)}`}
+          >
+            <Cover src={currentTrack!.artwork} alt="" frame={n} />
+          </button>
+        ))}
+      <SeekBar />
+      <time>{fmtTime(progress)}</time>
+      <time>{live ? 'Live' : fmtTime(dur)}</time>
+    </div>
+  )
+}
+
+function NowPlaying() {
+  const { fullscreen, setFullscreen, panelOpen, setPanelOpen, setPanelTab } = useUI()
+  // Not mounted while closed, so nothing here runs behind the app. This outlives it.
+  const [subtitles, setSubtitles] = useState(true)
 
   useEffect(() => {
     if (!fullscreen) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFullscreen(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (panelOpen) setPanelOpen(false)
+      else setFullscreen(false)
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [fullscreen, setFullscreen])
+  }, [fullscreen, setFullscreen, panelOpen, setPanelOpen])
 
   if (!fullscreen) return null
-  const t = currentTrack
-  // A live station has no end to show and can't be seeked.
-  const dur = live ? 0 : duration || t?.duration || 0
-  const liked = t ? isLiked(t.id) : false
+  return (
+    <NowPlayingScreen
+      subtitles={subtitles}
+      onSubtitles={() => setSubtitles((s) => !s)}
+      onQueue={() => {
+        setPanelTab('queue')
+        setPanelOpen(!panelOpen)
+      }}
+    />
+  )
+}
+
+function NowPlayingScreen({
+  subtitles,
+  onSubtitles,
+  onQueue,
+}: {
+  subtitles: boolean
+  onSubtitles: () => void
+  onQueue: () => void
+}) {
+  const { setFullscreen, panelOpen, setPanelOpen } = useUI()
+  const { currentTrack: t } = usePlayer()
+  const { lyrics, activeIdx } = useLyrics()
+  const line = lyrics?.synced?.[activeIdx]?.text
+  const { title, by } = t ? songName(t) : { title: 'Nothing playing', by: '' }
 
   return (
-    <div className="nowfs">
-      <div
-        className="nowfs__bg"
-        style={{ backgroundImage: t ? `url(${t.artwork})` : undefined }}
-      />
+    <div className="nowfs" role="dialog" aria-label="Now playing">
+      <div className="nowfs__glow">
+        <SongStill small />
+      </div>
+      <div className="nowfs__screen">
+        <SongStill />
+        {subtitles && line && (
+          <p className="nowfs__line">
+            <LyricText text={line} />
+          </p>
+        )}
+      </div>
       <div className="nowfs__top">
-        <span className="nowfs__src">Now playing</span>
-        <button className="pbtn" onClick={() => setFullscreen(false)} aria-label="Exit full screen">
-          <Minimize2 size={18} />
+        <button
+          className="nowfs__subs"
+          onClick={onSubtitles}
+          disabled={!lyrics?.synced}
+          aria-pressed={subtitles && !!lyrics?.synced}
+          title={lyrics?.synced ? undefined : 'This song has no timed lyrics'}
+        >
+          <Captions size={20} /> Lyrics on screen
+        </button>
+        <button onClick={onQueue} aria-pressed={panelOpen}>
+          <ListMusic size={20} /> <span>Up next</span>
+        </button>
+        <button
+          className="nowfs__close"
+          onClick={() => setFullscreen(false)}
+          aria-label="Exit full screen"
+        >
+          <Minimize2 size={20} />
+          <ChevronDown size={26} />
         </button>
       </div>
-      <div className="nowfs__body">
-        <div className="nowfs__left">
-          <Cover
-            src={t?.artworkLarge}
-            fallbackSrc={t?.artwork}
-            alt={t?.title || ''}
-            className="nowfs__art"
-          />
-          <div className="nowfs__meta">
-            <h1 title={t?.title}>{t?.title || 'Nothing playing'}</h1>
-            <p>{t?.artist}</p>
-          </div>
-          <div className="nowfs__seek">
-            <span>{fmtTime(progress)}</span>
-            <input
-              className="range"
-              type="range"
-              min={0}
-              max={dur || 0}
-              step={0.5}
-              value={Math.min(progress, dur || 0)}
-              disabled={live}
-              onChange={(e) => seek(Number(e.target.value))}
-              style={fill(dur ? (progress / dur) * 100 : 0)}
-              aria-label="Seek"
-            />
-            <span>{live ? 'Live' : fmtTime(dur)}</span>
-          </div>
-          <div className="nowfs__controls">
-            <button
-              className={`pbtn ${shuffle ? 'on' : ''}`}
-              onClick={toggleShuffle}
-              aria-label="Shuffle"
-            >
-              <Shuffle size={18} />
-            </button>
-            <button className="pbtn" onClick={prev} aria-label="Previous">
-              <SkipBack size={22} fill="currentColor" />
-            </button>
-            <button
-              className="pplay pplay--lg"
-              onClick={togglePlay}
-              disabled={!t && !userQueue.length && !queue.length}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-            >
-              {isBuffering ? (
-                <span className="spinner spinner--sm" />
-              ) : isPlaying ? (
-                <Pause size={24} fill="#0f1115" />
-              ) : (
-                <Play size={24} fill="#0f1115" style={{ marginLeft: 2 }} />
-              )}
-            </button>
-            <button className="pbtn" onClick={next} aria-label="Next">
-              <SkipForward size={22} fill="currentColor" />
-            </button>
-            <button
-              className={`pbtn ${repeat !== 'off' ? 'on' : ''}`}
-              onClick={cycleRepeat}
-              aria-label="Repeat"
-            >
-              {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
-            </button>
-          </div>
-          <div className="nowfs__sub">
-            <button
-              className={`pbtn ${liked ? 'on' : ''}`}
-              disabled={!t}
-              onClick={() => t && toggleLike(t)}
-              aria-label="Like"
-            >
-              <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
-            </button>
-            <button className="pbtn" onClick={toggleMute} aria-label="Mute">
-              <VolumeIcon volume={volume} muted={muted} />
-            </button>
-            <input
-              className="range range--vol"
-              type="range"
-              min={0}
-              max={100}
-              value={muted ? 0 : volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              style={fill(muted ? 0 : volume)}
-              aria-label="Volume"
-            />
-            <div className="extras">
-              <button
-                className={`pbtn ${extrasOpen ? 'on' : ''}`}
-                onClick={() => setExtrasOpen((o) => !o)}
-                aria-label="Playback settings"
-                title="Sleep timer, speed & crossfade"
-              >
-                <SlidersHorizontal size={18} />
-              </button>
-              {extrasOpen && <ExtrasMenu onClose={() => setExtrasOpen(false)} />}
-            </div>
-          </div>
-          <Visualizer />
+      {/* Phones: the words scroll under the picture instead of lying on it. */}
+      <div className="nowfs__verse">
+        <LyricsPanel />
+      </div>
+      <Scenes />
+      <div className="nowfs__under">
+        <div className="nowfs__name">
+          <h1 title={t?.title}>{title}</h1>
+          <p>{by}</p>
         </div>
-        <div className="nowfs__right">
-          <div className="nowfs__tabs">
-            <button className={fsTab === 'lyrics' ? 'on' : ''} onClick={() => setFsTab('lyrics')}>
-              <Mic2 size={15} /> Lyrics
-            </button>
-            <button className={fsTab === 'queue' ? 'on' : ''} onClick={() => setFsTab('queue')}>
-              <ListMusic size={15} /> Queue
-            </button>
-            {fsTab === 'lyrics' && (
-              <button
-                className={`nowfs__kar ${karaoke ? 'on' : ''}`}
-                onClick={() => setKaraoke((k) => !k)}
-                title="Karaoke mode — big centred lyrics"
-              >
-                Karaoke
-              </button>
-            )}
-          </div>
-          <div className="nowfs__panel">
-            {fsTab === 'lyrics' ? (
-              <LyricsPanel karaoke={karaoke} />
-            ) : (
-              <div className="queuepanel__scroll">
-                <QueueList />
-              </div>
-            )}
-          </div>
+        <Transport big />
+        <div className="nowfs__end">
+          <LikeButton track={t} />
+          {t && <AddToPlaylistButton track={t} className="pbtn" iconSize={20} />}
+          <ListenAlongButton />
+          <ExtrasButton />
+          <VolumeControl />
         </div>
       </div>
+      {panelOpen && <SidePanel onClose={() => setPanelOpen(false)} />}
     </div>
   )
 }
 
 function Player() {
-  const {
-    currentTrack,
-    isPlaying,
-    isBuffering,
-    progress,
-    duration,
-    volume,
-    muted,
-    shuffle,
-    repeat,
-    togglePlay,
-    next,
-    prev,
-    seek,
-    setVolume,
-    toggleMute,
-    toggleShuffle,
-    cycleRepeat,
-    toggleLike,
-    isLiked,
-    live,
-    queue,
-    userQueue,
-  } = usePlayer()
-  const { setFullscreen, queueOpen, setQueueOpen, openFullscreen } = useUI()
-  const [extrasOpen, setExtrasOpen] = useState(false)
+  const { currentTrack, progress, duration, live } = usePlayer()
+  const { setFullscreen, panelOpen, setPanelOpen } = useUI()
 
   // Desktop app: this bar *is* the taskbar hover preview — the shell crops the
   // thumbnail to these bounds. No-op in the browser.
   const barRef = useRef<HTMLDivElement>(null)
   useEffect(() => watchPlayerRect(barRef.current), [])
 
-  const dur = live ? 0 : duration || currentTrack?.duration || 0
-  const liked = currentTrack ? isLiked(currentTrack.id) : false
+  const dur = duration || currentTrack?.duration || 0
+  const name = currentTrack && songName(currentTrack)
 
   return (
     <div className="player" ref={barRef}>
       <ListenBar />
-      {currentTrack && (
+      <div className="player__bar">
+        <SeekBar />
         <div className="player__now">
-          <Cover src={currentTrack.artwork} alt={currentTrack.title} className="player__art" />
-          <div className="player__nowmeta">
-            <b title={currentTrack.title}>{currentTrack.title}</b>
-            <i title={currentTrack.artist}>{currentTrack.artist}</i>
-          </div>
-        </div>
-      )}
-
-      <div className="player__pill">
-        <div className="player__row">
-          <div className="player__side">
-            <button
-              className={`pbtn ${liked ? 'on' : ''}`}
-              disabled={!currentTrack}
-              onClick={() => currentTrack && toggleLike(currentTrack)}
-              aria-label="Like"
-            >
-              <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
-            </button>
-            <button
-              className="pbtn"
-              disabled={!currentTrack}
-              onClick={() => openFullscreen('lyrics')}
-              aria-label="Lyrics"
-              title="Lyrics"
-            >
-              <Mic2 size={16} />
-            </button>
-            <ListenAlongButton />
-            <button
-              className={`pbtn ${queueOpen ? 'on' : ''}`}
-              onClick={() => setQueueOpen(!queueOpen)}
-              aria-label="Queue"
-              title="Queue"
-            >
-              <ListMusic size={16} />
-            </button>
-            {currentTrack && (
-              <AddToPlaylistButton track={currentTrack} className="pbtn" iconSize={16} />
-            )}
-            <div className="extras">
+          {currentTrack && name && (
+            <>
               <button
-                className={`pbtn ${extrasOpen ? 'on' : ''}`}
-                onClick={() => setExtrasOpen((o) => !o)}
-                aria-label="Playback settings"
-                title="Sleep timer, speed & crossfade"
+                className="player__open"
+                onClick={() => setFullscreen(true)}
+                aria-label="Open the full-screen player"
               >
-                <SlidersHorizontal size={16} />
+                <Cover src={currentTrack.artwork} alt="" className="player__art" />
+                <span className="player__meta">
+                  <b title={currentTrack.title}>{name.title}</b>
+                  <i title={currentTrack.artist}>{name.by}</i>
+                </span>
               </button>
-              {extrasOpen && <ExtrasMenu onClose={() => setExtrasOpen(false)} />}
-            </div>
-            <button
-              className="pbtn"
-              disabled={!currentTrack}
-              onClick={() => setFullscreen(true)}
-              aria-label="Full screen"
-              title="Full screen"
-            >
-              <Maximize2 size={15} />
-            </button>
-          </div>
-
-          <div className="player__transport">
-            <button
-              className={`pbtn ${repeat !== 'off' ? 'on' : ''}`}
-              onClick={cycleRepeat}
-              aria-label="Repeat"
-            >
-              {repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
-            </button>
-            <button className="pbtn" onClick={prev} aria-label="Previous">
-              <SkipBack size={18} fill="currentColor" />
-            </button>
-            <button
-              className="pplay"
-              onClick={togglePlay}
-              disabled={!currentTrack && !userQueue.length && !queue.length}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-            >
-              {isBuffering ? (
-                <span className="spinner spinner--sm" />
-              ) : isPlaying ? (
-                <Pause size={18} fill="#0f1115" />
-              ) : (
-                <Play size={18} fill="#0f1115" style={{ marginLeft: 1 }} />
-              )}
-            </button>
-            <button className="pbtn" onClick={next} aria-label="Next">
-              <SkipForward size={18} fill="currentColor" />
-            </button>
-            <button
-              className={`pbtn ${shuffle ? 'on' : ''}`}
-              onClick={toggleShuffle}
-              aria-label="Shuffle"
-            >
-              <Shuffle size={16} />
-            </button>
-          </div>
-
-          <div className="player__side player__vol">
-            <button className="pbtn" onClick={toggleMute} aria-label="Mute">
-              <VolumeIcon volume={volume} muted={muted} />
-            </button>
-            <input
-              className="range range--vol"
-              type="range"
-              min={0}
-              max={100}
-              value={muted ? 0 : volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              style={fill(muted ? 0 : volume)}
-              aria-label="Volume"
-            />
-          </div>
+              <LikeButton track={currentTrack} />
+              <AddToPlaylistButton track={currentTrack} className="pbtn" iconSize={20} />
+            </>
+          )}
         </div>
-
-        <div className="player__progress">
-          <span>{fmtTime(progress)}</span>
-          <input
-            className="range"
-            type="range"
-            min={0}
-            max={dur || 0}
-            step={0.5}
-            value={Math.min(progress, dur || 0)}
-            disabled={live}
-            onChange={(e) => seek(Number(e.target.value))}
-            style={fill(dur ? (progress / dur) * 100 : 0)}
-            aria-label="Seek"
-          />
-          <span>{live ? 'Live' : fmtTime(dur)}</span>
+        <Transport />
+        <div className="player__end">
+          {currentTrack && (
+            <span className="player__time">
+              {live ? 'Live' : `${fmtTime(progress)} / ${fmtTime(dur)}`}
+            </span>
+          )}
+          <ListenAlongButton />
+          {/* Only where the panel isn't always there. */}
+          <button
+            className={`pbtn player__panelbtn ${panelOpen ? 'on' : ''}`}
+            onClick={() => setPanelOpen(!panelOpen)}
+            aria-label="Lyrics and up next"
+            aria-expanded={panelOpen}
+            title="Lyrics and up next"
+          >
+            <ListMusic size={20} />
+          </button>
+          <ExtrasButton />
+          <VolumeControl />
+          <button
+            className="pbtn"
+            disabled={!currentTrack}
+            onClick={() => setFullscreen(true)}
+            aria-label="Full screen"
+            title="Full screen"
+          >
+            <Maximize2 size={18} />
+          </button>
         </div>
       </div>
     </div>
-  )
-}
-
-/* ------------------------------------------------------------ right rail */
-
-function RightRail() {
-  const { navigate } = useNav()
-  const { recent, recentAt, playRadio } = usePlayer()
-  const [featured, setFeatured] = useState<Playlist | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    fetchTrendingPlaylists()
-      .then((ps) => !cancelled && setFeatured(ps[0] ?? null))
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  return (
-    <aside className="rail">
-      <section className="rail__sec">
-        <div className="rail__head">
-          <h3>Tags</h3>
-        </div>
-        <div className="tags">
-          {TAGS.map((t) => (
-            <button
-              key={t.label}
-              className="tag"
-              onClick={() =>
-                t.hindi
-                  ? navigate({ type: 'hindi' }, 'hindi')
-                  : t.hollywood
-                    ? navigate({ type: 'hollywood' }, 'hollywood')
-                    : navigate({ type: 'genre', genre: t.genre ?? '', name: t.label }, 'browse')
-              }
-            >
-              <span className="tag__e">{t.emoji}</span>
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="rail__sec">
-        <div className="rail__head">
-          <h3>Played</h3>
-        </div>
-        <div className="played">
-          {recent.length === 0 && <div className="played__empty">Nothing played yet.</div>}
-          {recent.slice(0, 4).map((t) => (
-            <button key={t.id} className="played__item" onClick={() => playRadio(t)}>
-              <Cover src={t.artwork} alt={t.title} className="played__art" />
-              <span className="played__meta">
-                <span className="played__title" title={t.title}>
-                  {t.title}
-                </span>
-                <span className="played__sub" title={t.artist}>
-                  {t.artist}
-                </span>
-              </span>
-              <span className="played__time">{fmtAgo(recentAt[t.id])}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {featured && (
-        <section
-          className="feature"
-          onClick={() => navigate({ type: 'playlist', id: featured.id })}
-        >
-          <Cover src={featured.artworkLarge} alt={featured.name} className="feature__img" />
-          <div className="feature__row">
-            <div className="feature__meta">
-              <span className="feature__title" title={featured.name}>
-                {featured.name}
-              </span>
-              <span className="feature__sub" title={featured.owner}>
-                {featured.owner}
-              </span>
-            </div>
-            <button
-              className="feature__add"
-              onClick={(e) => {
-                e.stopPropagation()
-                navigate({ type: 'playlist', id: featured.id })
-              }}
-              aria-label="Open playlist"
-            >
-              <Plus size={18} />
-            </button>
-          </div>
-        </section>
-      )}
-    </aside>
   )
 }
 
@@ -4891,21 +4666,22 @@ function CenterColumn() {
   }
 
   return (
-    <section className="center">
-      <div className="center__bar">
-        <button className="histbtn" disabled={!canBack} onClick={back} aria-label="Back">
-          <ChevronLeft size={20} />
-        </button>
-        <button className="histbtn" disabled={!canForward} onClick={forward} aria-label="Forward">
-          <ChevronRight size={20} />
-        </button>
-      </div>
+    <section className={`center ${view.type === 'home' ? 'center--home' : ''}`}>
+      {(view.type !== 'home' || canBack || canForward) && (
+        <div className="center__bar">
+          <button className="histbtn" disabled={!canBack} onClick={back} aria-label="Back">
+            <ChevronLeft size={20} />
+          </button>
+          <button className="histbtn" disabled={!canForward} onClick={forward} aria-label="Forward">
+            <ChevronRight size={20} />
+          </button>
+        </div>
+      )}
       <div className="center__scroll" ref={scrollRef}>
         <PlayModeContext.Provider value={playMode}>
           <ErrorBoundary resetKey={view}>{body}</ErrorBoundary>
         </PlayModeContext.Provider>
       </div>
-      <Player />
     </section>
   )
 }
@@ -5019,19 +4795,20 @@ function MobileMiniPlayer() {
   const track = currentTrack ?? userQueue[0]
   if (!track) return null
   const dur = duration || track.duration || 0
+  const { title, by } = songName(track)
   return (
     <div className="mini">
       <div className="mini__prog">
         <span style={{ width: dur ? `${Math.min(100, (progress / dur) * 100)}%` : '0%' }} />
       </div>
       <button className="mini__open" onClick={() => setFullscreen(true)} aria-label="Open player">
-        <Cover src={track.artwork} alt={track.title} className="mini__art" />
+        <Cover src={track.artwork} alt="" className="mini__art" />
         <span className="mini__meta">
-          <b title={track.title}>{track.title}</b>
-          <i title={track.artist}>{track.artist}</i>
+          <b title={track.title}>{title}</b>
+          <i title={track.artist}>{by}</i>
         </span>
       </button>
-      <button className="mini__btn" onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
+      <button className="mini__btn mini__play" onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
         {isBuffering ? (
           <span className="spinner spinner--sm" />
         ) : isPlaying ? (
@@ -5049,58 +4826,33 @@ function MobileMiniPlayer() {
 
 // Bottom tab bar (phones) — primary navigation.
 function MobileNav() {
-  const { section, navigate, setQuery } = useNav()
-  const { user } = useAuth()
+  const { section, navigate, browse } = useNav()
   return (
     <nav className="mnav">
       <button
         className={`mnav__tab ${section === 'home' ? 'on' : ''}`}
         onClick={() => navigate({ type: 'home' }, 'home')}
       >
-        <Home size={20} />
+        <Home size={22} />
         <span>Home</span>
       </button>
-      <button
-        className={`mnav__tab ${section === 'browse' ? 'on' : ''}`}
-        onClick={() => {
-          setQuery('')
-          navigate({ type: 'search' }, 'browse')
-        }}
-      >
-        <SearchIcon size={20} />
+      <button className={`mnav__tab ${section === 'browse' ? 'on' : ''}`} onClick={browse}>
+        <SearchIcon size={22} />
         <span>Search</span>
-      </button>
-      <button
-        className={`mnav__tab ${section === 'hindi' ? 'on' : ''}`}
-        onClick={() => navigate({ type: 'hindi' }, 'hindi')}
-      >
-        <Clapperboard size={20} />
-        <span>Bollywood</span>
-      </button>
-      <button
-        className={`mnav__tab ${section === 'hollywood' ? 'on' : ''}`}
-        onClick={() => navigate({ type: 'hollywood' }, 'hollywood')}
-      >
-        <Film size={20} />
-        <span>Hollywood</span>
       </button>
       <button
         className={`mnav__tab ${section === 'song' ? 'on' : ''}`}
         onClick={() => navigate({ type: 'library' }, 'song')}
       >
-        <Music2 size={20} />
+        <LibraryIcon size={22} />
         <span>Library</span>
       </button>
       <button
-        className={`mnav__tab ${section === 'account' ? 'on' : ''}`}
-        onClick={() => navigate({ type: 'account' }, 'account')}
+        className={`mnav__tab ${section === 'friends' ? 'on' : ''}`}
+        onClick={() => navigate({ type: 'friends' }, 'friends')}
       >
-        {user?.picture ? (
-          <img className="mnav__ava" src={user.picture} alt={user.name} />
-        ) : (
-          <UserPlus size={20} />
-        )}
-        <span>You</span>
+        <Users size={22} />
+        <span>Friends</span>
       </button>
     </nav>
   )
@@ -5146,13 +4898,13 @@ function ListenAlongButton() {
 
   return (
     <button
-      className={`pbtn ${room ? 'on' : ''}`}
+      className={`listenbtn ${room ? 'on' : ''}`}
       onClick={click}
       disabled={busy}
-      aria-label={room ? 'Leave Listen Along' : 'Start Listen Along'}
-      title={room ? 'Leave Listen Along' : 'Listen Along — invite friends'}
+      title={room ? undefined : 'Invite friends to hear this with you'}
     >
-      <Radio size={16} />
+      <Radio size={18} />
+      <span>{room ? 'Leave Listen Along' : 'Listen Along'}</span>
     </button>
   )
 }
@@ -5279,7 +5031,7 @@ function ListenInvite() {
               {preview.track ? (
                 <>
                   {' '}
-                  to <b>{preview.track.title}</b>
+                  to <b>{songName(preview.track).title}</b>
                 </>
               ) : null}
               . Join and you'll hear it together, in sync.
@@ -5365,8 +5117,7 @@ function UpdateNotice() {
 function Shell() {
   const { error } = usePlayer()
   const { error: listenError, clearError } = useListen()
-  const { view } = useNav()
-  const isHome = view.type === 'home'
+  const { fullscreen, panelOpen, setPanelOpen } = useUI()
 
   // Unlike the player's errors, this one stays set until it is cleared.
   useEffect(() => {
@@ -5377,16 +5128,18 @@ function Shell() {
 
   return (
     <div className="wallpaper">
+      <SongLight />
       <VibeBackground />
       <div className="window">
-        <div className={`app-grid ${isHome ? 'app-grid--home' : ''}`}>
-          <Sidebar />
+        <div className="app-grid">
           <CenterColumn />
-          {!isHome && <RightRail />}
+          <Sidebar />
+          <SidePanel />
+          <Player />
         </div>
         <MobileMiniPlayer />
         <MobileNav />
-        <QueuePanel />
+        {panelOpen && !fullscreen && <SidePanel onClose={() => setPanelOpen(false)} />}
         <NowPlaying />
         <ListenInvite />
         {/* After the invite, whose "Sign in to join" opens it on top. */}

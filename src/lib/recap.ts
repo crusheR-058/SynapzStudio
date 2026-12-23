@@ -7,6 +7,7 @@
 import type { Track } from './types'
 import type { PlayEvent } from './cloud'
 import { webOrigin } from './listen'
+import { songName } from './songname'
 
 export type RecapPeriod = 'month' | 'year' | 'all'
 
@@ -185,15 +186,16 @@ export function drawRecapCard(recap: Recap, title: string, name: string): HTMLCa
   c.width = CARD_W
   c.height = CARD_H
   const ctx = c.getContext('2d')!
-  const accent =
-    getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#ff2e4c'
-  const font = (w: number, px: number) => `${w} ${px}px Figtree, system-ui, sans-serif`
+  const theme = getComputedStyle(document.documentElement)
+  const accent = theme.getPropertyValue('--primary').trim() || '#ffba6b'
+  const font = (w: number, px: number) =>
+    `${w} ${px}px 'Anek Latin', 'Anek Devanagari', system-ui, sans-serif`
 
-  ctx.fillStyle = '#0a0a0c'
+  ctx.fillStyle = theme.getPropertyValue('--window').trim() || '#2f120f'
   ctx.fillRect(0, 0, CARD_W, CARD_H)
   const glow = ctx.createRadialGradient(CARD_W * 0.85, 60, 0, CARD_W * 0.85, 60, 900)
   glow.addColorStop(0, accent)
-  glow.addColorStop(1, 'rgba(10,10,12,0)')
+  glow.addColorStop(1, 'transparent')
   ctx.globalAlpha = 0.5
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, CARD_W, CARD_H)
@@ -245,7 +247,7 @@ export function drawRecapCard(recap: Recap, title: string, name: string): HTMLCa
   }
   const colW = W / 2 - 24
   list('TOP ARTISTS', recap.topArtists.slice(0, 5).map((a) => a.artist), PAD, 600, colW)
-  list('TOP SONGS', recap.topTracks.slice(0, 5).map((t) => t.track.title), PAD + W / 2 + 24, 600, colW)
+  list('TOP SONGS', recap.topTracks.slice(0, 5).map((t) => songName(t.track).title), PAD + W / 2 + 24, 600, colW)
 
   // Persona strip.
   const py = 1040

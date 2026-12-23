@@ -209,7 +209,7 @@ Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 - **Real streaming** — Audius tracks through `<audio>`, YouTube through the
   IFrame player; Bollywood, Hollywood, podcasts, radio and language stations.
 - **Player** — queue, shuffle, repeat, seek, crossfade, playback speed, sleep
-  timer, autoplay radio, synced lyrics with karaoke mode, media keys.
+  timer, autoplay radio, synced lyrics shown like subtitles over the picture, media keys.
 - **Local files** — play music from your own machine next to the streams. The
   desktop app remembers a music folder; the browser can open one for the session.
 

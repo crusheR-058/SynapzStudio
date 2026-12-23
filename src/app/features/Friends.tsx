@@ -26,6 +26,7 @@ import {
   type SocialStatus,
 } from '../../../core/social'
 import { isDesktopApp, openInDesktopApp } from '../../lib/invite'
+import { songName } from '../../lib/songname'
 
 const SHARE_KEY = 'synapz:shareActivity'
 const POLL_MS = 30_000
@@ -450,7 +451,7 @@ export function FriendsView() {
                         {track ? (
                           <i title={`${track.title} — ${track.artist}`}>
                             {live ? 'Listening to ' : 'Last played '}
-                            <span>{track.title}</span> · {track.artist}
+                            <span>{songName(track).title}</span> · {songName(track).by}
                           </i>
                         ) : (
                           <i>Nothing played recently</i>
@@ -466,7 +467,7 @@ export function FriendsView() {
                         >
                           <Cover src={track.artwork} alt="" className="friend__art" />
                           <span>
-                            <Play size={14} fill="#fff" />
+                            <Play size={14} fill="currentColor" />
                           </span>
                         </button>
                       )}
