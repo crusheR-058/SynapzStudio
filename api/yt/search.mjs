@@ -28,13 +28,15 @@ function decode(s) {
 // Layered with the CDN cache header set on success responses, which lets
 // Vercel's edge serve repeated queries without invoking this function at all.
 const memCache = new Map() // key -> { t, items }
-const MEM_TTL = 6 * 60 * 60 * 1000 // 6h
+const HOUR = 60 * 60 * 1000
+const MEM_TTL = 6 * HOUR
+const EMPTY_TTL = HOUR // nothing found now may be found later
 const MEM_MAX = 500
 
 function memGet(k) {
   const hit = memCache.get(k)
   if (!hit) return null
-  if (Date.now() - hit.t > MEM_TTL) {
+  if (Date.now() - hit.t > (hit.items.length ? MEM_TTL : EMPTY_TTL)) {
     memCache.delete(k)
     return null
   }
@@ -46,21 +48,35 @@ function memGet(k) {
   return hit.items
 }
 
-// Per-IP token bucket (per warm lambda) — this endpoint is public and every
-// unique query costs 100 quota units of a 10k/day budget shared by all users,
-// so a single abusive client must not be able to drain it.
-const ipHits = new Map() // ip -> { n, t }
-const RATE_MAX = 30 // requests / minute / ip
+// This endpoint is public and every search that misses the caches costs 101
+// quota units of a 10k/day budget shared by all users (about 99 searches), so no
+// single client may take more than a slice of it, and no burst from many clients
+// may spend the whole day at once.
+// shortcut: the counts live in one warm lambda, so a cold start or a second
+// instance starts from zero. If the quota still drains, add a Vercel Firewall
+// rate-limit rule for /yt/search or keep the counts in a shared store.
+const IP_PER_MINUTE = 10
+const IP_PER_DAY = 25
+const ALL_PER_HOUR = 40
+const ipHits = new Map() // ip -> times of its searches in the last day
+let allHits = [] // times of everyone's searches in the last hour
 function rateLimited(ip) {
   const now = Date.now()
-  const rec = ipHits.get(ip)
-  if (!rec || now - rec.t > 60000) {
-    if (ipHits.size > 2000) ipHits.clear() // bound memory
-    ipHits.set(ip, { n: 1, t: now })
-    return false
-  }
-  rec.n++
-  return rec.n > RATE_MAX
+  const mine = (ipHits.get(ip) || []).filter((t) => now - t < 24 * HOUR)
+  allHits = allHits.filter((t) => now - t < HOUR)
+  if (
+    mine.length >= IP_PER_DAY ||
+    mine.filter((t) => now - t < 60_000).length >= IP_PER_MINUTE ||
+    allHits.length >= ALL_PER_HOUR
+  )
+    return true
+  mine.push(now)
+  allHits.push(now)
+  // Re-insert so the least recent searcher is first in line to be dropped.
+  ipHits.delete(ip)
+  ipHits.set(ip, mine)
+  if (ipHits.size > 2000) ipHits.delete(ipHits.keys().next().value) // bound memory
+  return false
 }
 
 function memSet(k, items) {
@@ -72,7 +88,10 @@ function memSet(k, items) {
   memCache.set(k, { t: Date.now(), items })
 }
 
-const CDN_CACHE = 'public, s-maxage=86400, stale-while-revalidate=604800'
+// Let Vercel's CDN answer repeats (24h for results, 1h for empties, plus
+// stale-while-revalidate) — those hits never reach this function or the quota.
+const cdnCache = (items) =>
+  items.length ? 'public, s-maxage=86400, stale-while-revalidate=604800' : 'public, s-maxage=3600'
 
 export default async function handler(req, res) {
   const q = (req.query?.q || '').toString().trim()
@@ -82,43 +101,37 @@ export default async function handler(req, res) {
   const cacheKey = `${q.toLowerCase()}|${n}`
   const cached = memGet(cacheKey)
   if (cached) {
-    res.setHeader('Cache-Control', CDN_CACHE)
+    res.setHeader('Cache-Control', cdnCache(cached))
     return res.status(200).json(cached)
   }
 
   const ip = (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim() || 'unknown'
   if (rateLimited(ip)) {
-    return res.status(429).json({ error: 'Too many searches — slow down a little.' })
+    return res.status(429).json({ error: 'Too many searches — try again later.' })
   }
 
   const key = process.env.YOUTUBE_API_KEY || process.env.VITE_YOUTUBE_API_KEY
   if (!key) return res.status(501).json({ error: 'YouTube API key not configured on the server.' })
 
-  // The key is HTTP-referrer-restricted to this site's origin. A server-side fetch
-  // sends no Referer, so set it to our own host (which the key allows).
-  const headers = { Referer: `https://${req.headers.host || 'synapz-music.vercel.app'}/` }
+  // The key is HTTP-referrer-restricted to the production origin. A server-side
+  // fetch sends no Referer, so set it — always to production, since a preview
+  // deployment's own host is not on the key's list.
+  const site = process.env.VERCEL_PROJECT_PRODUCTION_URL || 'synapz-music.vercel.app'
+  const get = async (path) => {
+    const r = await fetch(`${API}/${path}&key=${key}`, { headers: { Referer: `https://${site}/` } })
+    const j = await r.json()
+    if (!r.ok || j.error) throw new Error(j.error?.message || `YouTube ${r.status}`)
+    return j
+  }
 
   try {
-    const sj = await fetch(
-      `${API}/search?part=snippet&type=video&videoEmbeddable=true&maxResults=${n}` +
-        `&q=${encodeURIComponent(q)}&key=${key}`,
-      { headers },
-    ).then((r) => r.json())
-    if (sj.error) return res.status(502).json({ error: sj.error?.message || 'search failed' })
-
+    const sj = await get(
+      `search?part=snippet&type=video&videoEmbeddable=true&maxResults=${n}&q=${encodeURIComponent(q)}`,
+    )
     const ids = (sj.items || []).map((it) => it.id?.videoId).filter(Boolean)
-    if (!ids.length) {
-      // The 100-unit search already happened — cache the emptiness too so
-      // replaying a no-result query can't re-spend quota.
-      memSet(cacheKey, [])
-      res.setHeader('Cache-Control', 'public, s-maxage=3600')
-      return res.status(200).json([])
-    }
-
-    const dj = await fetch(
-      `${API}/videos?part=contentDetails,snippet,statistics&id=${ids.join(',')}&key=${key}`,
-      { headers },
-    ).then((r) => r.json())
+    const dj = ids.length
+      ? await get(`videos?part=contentDetails,snippet,statistics&id=${ids.join(',')}`)
+      : { items: [] }
 
     const items = (dj.items || []).map((v) => {
       const sn = v.snippet || {}
@@ -132,10 +145,10 @@ export default async function handler(req, res) {
         thumb: (th.high || th.medium || th.default || {}).url || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
       }
     })
+    // An empty result is cached too: the 100-unit search already happened, so
+    // replaying a no-result query must not spend it again.
     memSet(cacheKey, items)
-    // Let Vercel's CDN answer repeats (24h for results, 1h for empties, plus
-    // stale-while-revalidate) — those hits never reach this function or the quota.
-    res.setHeader('Cache-Control', items.length ? CDN_CACHE : 'public, s-maxage=3600')
+    res.setHeader('Cache-Control', cdnCache(items))
     res.status(200).json(items)
   } catch (e) {
     res.status(502).json({ error: String(e?.message || e) })

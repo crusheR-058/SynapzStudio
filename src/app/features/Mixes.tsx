@@ -12,7 +12,8 @@ import type { Track } from '../../lib/types'
 function useMixes(): { mixes: Mix[]; loading: boolean } {
   const { events, loading } = usePlayEvents()
   const { liked } = usePlayer()
-  const mixes = useMemo(() => buildMixes(events, liked), [events, liked])
+  // Built from no plays at all, every favourite would look long forgotten.
+  const mixes = useMemo(() => (loading ? [] : buildMixes(events, liked)), [events, liked, loading])
   return { mixes, loading }
 }
 
@@ -33,7 +34,7 @@ function MixArt({ mix, className = '' }: { mix: Mix; className?: string }) {
 
 /** The row on Home: the recap tile, then one tile per mix. */
 export function MadeForYou() {
-  const { mixes } = useMixes()
+  const { mixes, loading } = useMixes()
   const { navigate } = useNav()
   const { playContext } = usePlayer()
 
@@ -53,6 +54,16 @@ export function MadeForYou() {
           <div className="card__title">Your Recap</div>
           <div className="card__sub">Your month in music</div>
         </div>
+        {loading &&
+          [1, 2, 3, 4].map((n) => (
+            <div className="card" key={n} style={{ pointerEvents: 'none' }} aria-hidden>
+              <div className="card__art">
+                <Cover alt="" />
+              </div>
+              <div className="card__title">&nbsp;</div>
+              <div className="card__sub">&nbsp;</div>
+            </div>
+          ))}
         {mixes.map((m) => (
           <div className="card" key={m.id} onClick={() => navigate({ type: 'mix', id: m.id })}>
             <div className="card__art">
@@ -83,6 +94,7 @@ export function MadeForYou() {
 
 export function MixView({ id }: { id: string }) {
   const { mixes, loading } = useMixes()
+  const { queue, appendToContext } = usePlayer()
   const mix = mixes.find((m) => m.id === id)
   const [extra, setExtra] = useState<Track[]>([])
 
@@ -106,6 +118,14 @@ export function MixView({ id }: { id: string }) {
     const have = new Set(mix.tracks.map((t) => t.id))
     return [...mix.tracks, ...extra.filter((t) => !have.has(t.id))]
   }, [mix, extra])
+
+  // Someone who pressed Play before the extra songs arrived is hearing the short
+  // mix: let it go on into the rest of the page.
+  const onlyMix = !!mix && queue.length === mix.tracks.length
+  const playingShort = onlyMix && mix.tracks.every((t, i) => t.id === queue[i].id)
+  useEffect(() => {
+    if (playingShort && extra.length) appendToContext(tracks)
+  }, [playingShort, extra, tracks, appendToContext])
 
   if (!mix) {
     return (

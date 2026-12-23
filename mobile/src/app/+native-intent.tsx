@@ -34,9 +34,10 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     const head = segments[0]
     if (!head) return '/'
 
-    // The OAuth return is consumed by expo-web-browser, not routed. Sending it
-    // to the router would push a junk screen over the app mid-sign-in.
-    if (head === 'auth-callback') return '/'
+    // The OAuth return is consumed by expo-web-browser, not routed. An empty
+    // path leaves the running app on the screen the sign-in started from; a
+    // cold start has no such screen and opens Home.
+    if (head === 'auth-callback') return initial ? '/' : ''
 
     // Anything we have no route for is passed through untouched, so the router
     // shows its own unmatched screen rather than this guessing.

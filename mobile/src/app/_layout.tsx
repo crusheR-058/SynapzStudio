@@ -24,11 +24,17 @@ import { AuthProvider } from '../lib/auth'
 import { LikesProvider } from '../lib/likes'
 import { ListenProvider } from '../lib/listenAlong'
 import { HistoryProvider } from '../lib/history'
+import { PlaylistsProvider } from '../lib/playlists'
 import { AudioHost } from '../lib/AudioHost'
 import { VideoHost, VideoSlotProvider } from '../lib/VideoHost'
+import { MiniPlayer } from '../ui/MiniPlayer'
 import { color } from '../ui/theme'
 
 SplashScreen.preventAutoHideAsync().catch(() => {})
+
+// A link can be the first screen the app shows. This puts Home under it, so
+// there is something to go back to.
+export const unstable_settings = { anchor: '(tabs)' }
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
@@ -52,6 +58,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AuthProvider>
           <LikesProvider>
+            <PlaylistsProvider>
             <PlayerProvider>
               <ListenProvider>
               <HistoryProvider>
@@ -81,15 +88,18 @@ export default function RootLayout() {
                 {/* Deep-link landings. Not modals: they can be the first screen
                     the app ever shows, and a modal with nothing behind it has
                     no way back. */}
-                <Stack.Screen name="listen/[code]" />
+                {/* One room at a time: a second invite takes this screen's place. */}
+                <Stack.Screen name="listen/[code]" dangerouslySingular={() => 'room'} />
                 <Stack.Screen name="play/[source]/[id]" />
               </Stack>
-              {/* Above the navigator so it survives every screen change. */}
+              {/* Above the navigator so they survive every screen change. */}
+              <MiniPlayer />
               <VideoHost />
               </VideoSlotProvider>
               </HistoryProvider>
               </ListenProvider>
             </PlayerProvider>
+            </PlaylistsProvider>
           </LikesProvider>
         </AuthProvider>
       </SafeAreaProvider>

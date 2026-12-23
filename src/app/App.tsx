@@ -3,12 +3,14 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   ChevronLeft,
@@ -34,7 +36,6 @@ import {
   Mic2,
   Minimize2,
   Moon,
-  MoreHorizontal,
   Music2,
   Pencil,
   TrendingUp,
@@ -98,15 +99,17 @@ import {
 } from '../lib/discord'
 import { VibeProvider, useVibe, VIBES } from './vibe'
 import VibeBackground from './VibeBackground'
+import { ErrorBoundary } from './ErrorBoundary'
 import { PODCAST_TRACKS, podcastsByCategory } from '../lib/podcasts'
+import { importLibrary } from '../lib/backup'
 import { stationByName } from '../lib/stations'
 import { RADIO_STATIONS } from '../lib/radio'
 import { cloudAddToPlaylist, cloudFetchHistory, cloudFetchPublicPlaylist } from '../lib/cloud'
 import { watchPlayerRect } from '../lib/taskbar'
-import { restartToUpdate, watchUpdates, type UpdateStatus } from '../lib/updater'
+import { RELEASES_URL, restartToUpdate, watchUpdates, type UpdateStatus } from '../lib/updater'
 import { ListenProvider, useListen } from './listen'
 import { useIndianCatalog } from '../lib/indianCatalog'
-import { peekRoom, type RoomPreview } from '../lib/listen'
+import { peekRoom, webOrigin, type RoomPreview } from '../lib/listen'
 import { clearTrackRefFromUrl, resolveTrackRef, watchTrackLinks } from '../lib/tracklink'
 import { canStartRadio } from '../lib/recommend'
 import {
@@ -366,6 +369,8 @@ interface NavValue {
   query: string
   setQuery: (q: string) => void
   navigate: (v: View, section?: string) => void
+  /** Open Browse. The search page shows results instead while a query is left in the box. */
+  browse: () => void
   back: () => void
   forward: () => void
   canBack: boolean
@@ -385,6 +390,7 @@ function sectionForView(v: View): string {
       return 'home'
     case 'search':
       return 'browse'
+    case 'genre':
     case 'station':
       return 'browse'
     case 'library':
@@ -433,38 +439,37 @@ function initialView(): { view: View; section: string } {
 }
 
 function NavProvider({ children }: { children: ReactNode }) {
-  const start = initialView()
-  const [history, setHistory] = useState<View[]>([start.view])
-  const [pointer, setPointer] = useState(0)
-  const [section, setSection] = useState(start.section)
+  // One state, so a navigate called from an old render can't leave the pointer
+  // outside the history.
+  const [{ history, pointer }, setNav] = useState(() => ({ history: [initialView()], pointer: 0 }))
   const [query, setQuery] = useState('')
 
-  const navigate = (v: View, sec?: string) => {
-    setHistory((h) => [...h.slice(0, pointer + 1), v])
-    setPointer((p) => p + 1)
-    setSection(sec ?? sectionForView(v))
-  }
-  const back = () =>
-    setPointer((p) => {
-      const np = Math.max(0, p - 1)
-      setSection(sectionForView(history[np]))
-      return np
+  const navigate = (view: View, section = sectionForView(view)) =>
+    setNav(({ history, pointer }) => {
+      // A copy, so that clicking the page already shown also clears an error on it.
+      const entry = { view: { ...view }, section }
+      // The page already shown is replaced: another entry would only make Back look dead.
+      return JSON.stringify(history[pointer].view) === JSON.stringify(view)
+        ? { history: history.map((e, i) => (i === pointer ? entry : e)), pointer }
+        : { history: [...history.slice(0, pointer + 1), entry], pointer: pointer + 1 }
     })
-  const forward = () =>
-    setPointer((p) => {
-      const np = Math.min(history.length - 1, p + 1)
-      setSection(sectionForView(history[np]))
-      return np
-    })
+  const go = (step: number) =>
+    setNav(({ history, pointer }) => ({
+      history,
+      pointer: Math.max(0, Math.min(history.length - 1, pointer + step)),
+    }))
 
   const value: NavValue = {
-    view: history[pointer],
-    section,
+    ...history[pointer],
     query,
     setQuery,
     navigate,
-    back,
-    forward,
+    browse: () => {
+      setQuery('')
+      navigate({ type: 'search' })
+    },
+    back: () => go(-1),
+    forward: () => go(1),
     canBack: pointer > 0,
     canForward: pointer < history.length - 1,
   }
@@ -507,7 +512,11 @@ function UIProvider({ children }: { children: ReactNode }) {
     setFsTab,
     openFullscreen,
   }
-  return <UIContext.Provider value={value}>{children}</UIContext.Provider>
+  return (
+    <UIContext.Provider value={value}>
+      <ImportProvider>{children}</ImportProvider>
+    </UIContext.Provider>
+  )
 }
 
 /* ------------------------------------------------------------ play mode */
@@ -568,6 +577,10 @@ export function Cover({
   }, [src, fallbackSrc])
   const current = degraded ? fallbackSrc : src || fallbackSrc
   const show = current && !failed
+  const giveUp = () => {
+    if (!degraded && fallbackSrc && fallbackSrc !== src) setDegraded(true)
+    else setFailed(true)
+  }
   return (
     <div className={`cover ${className ?? ''}`}>
       {show ? (
@@ -575,9 +588,12 @@ export function Cover({
           src={current}
           alt={alt}
           loading="lazy"
-          onError={() => {
-            if (!degraded && fallbackSrc && fallbackSrc !== src) setDegraded(true)
-            else setFailed(true)
+          onError={giveUp}
+          onLoad={(e) => {
+            // YouTube's 404 for a missing size carries a real image, a grey
+            // 120x90 one, and browsers report that as loaded.
+            const { src, naturalWidth } = e.currentTarget
+            if (naturalWidth === 120 && src.includes('ytimg.com') && src.includes('maxres')) giveUp()
           }}
         />
       ) : (
@@ -609,11 +625,27 @@ function Loading({ label = 'Loading' }: { label?: string }) {
   )
 }
 
-function ErrorState({ message }: { message: string }) {
+function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  // Coming back online is the usual cure, so don't wait for the click.
+  useEffect(() => {
+    if (!onRetry) return
+    window.addEventListener('online', onRetry)
+    return () => window.removeEventListener('online', onRetry)
+  }, [onRetry])
+
   return (
     <div className="state state--error">
       <p>{message}</p>
-      <p className="state__hint">Audius nodes can be flaky — try again in a moment.</p>
+      <p className="state__hint">
+        {onRetry
+          ? 'Check your connection, then try again.'
+          : 'Audius nodes can be flaky — try again in a moment.'}
+      </p>
+      {onRetry && (
+        <button className="btn-follow" onClick={onRetry}>
+          Try again
+        </button>
+      )}
     </div>
   )
 }
@@ -621,7 +653,8 @@ function ErrorState({ message }: { message: string }) {
 /* --------------------------------------------------------------- big play */
 
 export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number }) {
-  const { playContext, currentTrack, isPlaying, togglePlay, queue } = usePlayer()
+  const { playContext, currentTrack, isPlaying, togglePlay, queue, index, progress, duration } =
+    usePlayer()
   // Pressing the page's big button means "play this list", even on a page
   // where clicking a single song would start a radio.
   const { label } = useContext(PlayModeContext)
@@ -634,12 +667,15 @@ export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number 
     tracks.length <= queue.length &&
     tracks.every((t, i) => t.id === queue[i]?.id)
   const active = isThis && isPlaying
+  // Stopped at the end of the last song: the list is over, so Play starts it again.
+  const ended =
+    !isPlaying && index === queue.length - 1 && duration > 0 && progress >= duration - 2
   return (
     <button
       className="bigplay"
       style={{ width: size, height: size }}
       disabled={!tracks.length}
-      onClick={() => (isThis ? togglePlay() : playContext(tracks, undefined, label))}
+      onClick={() => (isThis && !ended ? togglePlay() : playContext(tracks, undefined, label))}
       aria-label={active ? 'Pause' : 'Play'}
     >
       {active ? (
@@ -655,7 +691,9 @@ export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number 
 
 // A "+" button that opens a small popover to add a track to one of your
 // playlists (or create a new one on the spot). The menu is rendered with
-// position:fixed off the button's rect so it isn't clipped by the scroll area.
+// position:fixed off the button's rect so it isn't clipped by the scroll area,
+// and in document.body because a track row and the app window each capture
+// fixed children and clip them too.
 function AddToPlaylistButton({
   track,
   className = 'trow__queue',
@@ -666,34 +704,42 @@ function AddToPlaylistButton({
   iconSize?: number
 }) {
   const { playlists, createPlaylist, addToPlaylist, inPlaylist } = usePlaylists()
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  // Keeps the song it was opened for: in the player bar the next one may start meanwhile.
+  const [menu, setMenu] = useState<{ button: HTMLElement; track: Track } | null>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const popRef = useRef<HTMLDivElement>(null)
 
-  const openMenu = (e: React.MouseEvent) => {
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
     e.stopPropagation()
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const menuW = 252
-    const x = Math.min(window.innerWidth - menuW - 12, Math.max(12, r.right - menuW))
-    const y = Math.min(window.innerHeight - 340, Math.max(12, r.bottom + 8))
-    setPos({ x, y })
+    setMenu({ button: e.currentTarget, track })
     setCreating(false)
     setName('')
-    setOpen(true)
   }
 
+  // Below the button, moved as far as its real size needs to stay on screen.
+  useLayoutEffect(() => {
+    const pop = popRef.current
+    if (!menu || !pop) return
+    const r = menu.button.getBoundingClientRect()
+    const x = Math.min(window.innerWidth - pop.offsetWidth - 12, r.right - pop.offsetWidth)
+    const y = Math.min(window.innerHeight - pop.offsetHeight - 12, r.bottom + 8)
+    pop.style.left = `${Math.max(12, x)}px`
+    pop.style.top = `${Math.max(12, y)}px`
+  }, [menu, creating, playlists])
+
   useEffect(() => {
-    if (!open) return
-    const close = () => setOpen(false)
+    if (!menu) return
+    // In the document the menu comes last, far from its button.
+    popRef.current?.focus({ preventScroll: true })
+    const close = () => setMenu(null)
     // Don't close on scrolls that happen INSIDE the popover's own (scrollable)
     // playlist list — only on page/background scrolls.
     const onScroll = (e: Event) => {
       if (popRef.current?.contains(e.target as Node)) return
-      setOpen(false)
+      close()
     }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
     window.addEventListener('resize', close)
     window.addEventListener('keydown', onKey)
     document.addEventListener('scroll', onScroll, true)
@@ -701,19 +747,20 @@ function AddToPlaylistButton({
       window.removeEventListener('resize', close)
       window.removeEventListener('keydown', onKey)
       document.removeEventListener('scroll', onScroll, true)
+      menu.button.focus({ preventScroll: true })
     }
-  }, [open])
+  }, [menu])
 
-  const create = async () => {
+  const create = () => {
     const n = name.trim()
-    if (!n) return
-    await createPlaylist(n, track)
-    setOpen(false)
+    if (!n || !menu) return
+    createPlaylist(n, [menu.track])
+    setMenu(null)
   }
 
   // Playlists sync to the cloud and can be shared; a local file's path would be
   // meaningless (and a little revealing) anywhere but on this machine.
-  if (track.source === 'local') return null
+  if (track.source === 'local' && !menu) return null
 
   return (
     <>
@@ -725,79 +772,93 @@ function AddToPlaylistButton({
       >
         <Plus size={iconSize} />
       </button>
-      {open && pos && (
-        <>
-          <div className="pop__scrim" onClick={() => setOpen(false)} />
-          <div
-            ref={popRef}
-            className="pop"
-            style={{ left: pos.x, top: pos.y }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="pop__title">Add to playlist</div>
-            <div className="pop__list">
-              {playlists.length === 0 && !creating && (
-                <div className="pop__empty">No playlists yet — create one below.</div>
-              )}
-              {playlists.map((p) => {
-                const has = inPlaylist(p.id, track.id)
-                return (
-                  <button
-                    key={p.id}
-                    className={`pop__item ${has ? 'is-in' : ''}`}
-                    onClick={() => {
-                      if (!has) addToPlaylist(p.id, track)
-                      setOpen(false)
-                    }}
-                  >
-                    <ListMusic size={14} />
-                    <span className="pop__name" title={p.name}>
-                      {p.name}
-                    </span>
-                    {has ? <Check size={15} /> : <Plus size={15} />}
-                  </button>
-                )
-              })}
-            </div>
-            {creating ? (
-              <div className="pop__create">
-                <input
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') create()
-                    if (e.key === 'Escape') setCreating(false)
-                  }}
-                  placeholder="Playlist name"
-                  spellCheck={false}
-                />
-                <button className="pop__addbtn" onClick={create} aria-label="Create playlist">
-                  <Check size={16} />
-                </button>
+      {menu &&
+        createPortal(
+          <>
+            <div
+              className="pop__scrim"
+              onClick={() => setMenu(null)}
+              onWheel={() => setMenu(null)}
+            />
+            <div
+              ref={popRef}
+              className="pop"
+              role="dialog"
+              aria-label="Add to playlist"
+              tabIndex={-1}
+              // React passes events on to the track row, which plays on double-click.
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <div className="pop__title">Add to playlist</div>
+              <div className="pop__list">
+                {playlists.length === 0 && !creating && (
+                  <div className="pop__empty">No playlists yet — create one below.</div>
+                )}
+                {playlists.map((p) => {
+                  const has = inPlaylist(p.id, menu.track.id)
+                  return (
+                    <button
+                      key={p.id}
+                      className={`pop__item ${has ? 'is-in' : ''}`}
+                      onClick={() => {
+                        addToPlaylist(p.id, [menu.track])
+                        setMenu(null)
+                      }}
+                    >
+                      <ListMusic size={14} />
+                      <span className="pop__name" title={p.name}>
+                        {p.name}
+                      </span>
+                      {has ? <Check size={15} /> : <Plus size={15} />}
+                    </button>
+                  )
+                })}
               </div>
-            ) : (
-              <button className="pop__new" onClick={() => setCreating(true)}>
-                <Plus size={16} /> New playlist
-              </button>
-            )}
-          </div>
-        </>
-      )}
+              {creating ? (
+                <div className="pop__create">
+                  <input
+                    autoFocus
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') create()
+                      if (e.key === 'Escape') setCreating(false)
+                    }}
+                    placeholder="Playlist name"
+                    spellCheck={false}
+                  />
+                  <button className="pop__addbtn" onClick={create} aria-label="Create playlist">
+                    <Check size={16} />
+                  </button>
+                </div>
+              ) : (
+                <button className="pop__new" onClick={() => setCreating(true)}>
+                  <Plus size={16} /> New playlist
+                </button>
+              )}
+            </div>
+          </>,
+          document.body,
+        )}
     </>
   )
 }
 
 /* --------------------------------------------------------------- cards */
 
+// Two quick clicks on a button inside a card or row are not a double-click on
+// it. A row's number counts too: its play button is gone by the second click.
+const onButton = (e: React.MouseEvent) => !!(e.target as Element).closest('button, .trow__index')
+
 function TrackCard({ track, context }: { track: Track; context: Track[] }) {
-  const { currentTrack, isPlaying } = usePlayer()
+  const { currentTrack, isPlaying, togglePlay } = usePlayer()
   const play = usePlayFrom()
   const isCurrent = currentTrack?.id === track.id
   return (
     <div
       className="card"
-      onDoubleClick={() => play(track, context)}
+      onDoubleClick={(e) => !onButton(e) && play(track, context)}
       onClick={() => {
         if (isCoarsePointer()) play(track, context)
       }}
@@ -808,9 +869,11 @@ function TrackCard({ track, context }: { track: Track; context: Track[] }) {
           className={`card__play ${isCurrent && isPlaying ? 'is-current' : ''}`}
           onClick={(e) => {
             e.stopPropagation()
-            play(track, context)
+            if (e.detail > 1) return // a double-click would pause what it just started
+            if (isCurrent) togglePlay()
+            else play(track, context)
           }}
-          aria-label={`Play ${track.title}`}
+          aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${track.title}`}
         >
           {isCurrent && isPlaying ? <Pause size={18} fill="#fff" /> : <Play size={18} fill="#fff" />}
         </button>
@@ -882,14 +945,15 @@ const TrackRow = memo(function TrackRow({
   context: Track[]
   onRemove?: () => void
 }) {
-  const { currentTrack, isPlaying, toggleLike, isLiked, addToQueue, playRadio } = usePlayer()
+  const { currentTrack, isPlaying, togglePlay, toggleLike, isLiked, addToQueue, playRadio } =
+    usePlayer()
   const play = usePlayFrom()
   const isCurrent = currentTrack?.id === track.id
   const liked = isLiked(track.id)
   return (
     <div
       className={`trow ${isCurrent ? 'is-current' : ''}`}
-      onDoubleClick={() => play(track, context)}
+      onDoubleClick={(e) => !onButton(e) && play(track, context)}
     >
       <div className="trow__index">
         {isCurrent && isPlaying ? (
@@ -899,7 +963,11 @@ const TrackRow = memo(function TrackRow({
             <span className="trow__num">{index + 1}</span>
             <button
               className="trow__play"
-              onClick={() => play(track, context)}
+              onClick={(e) => {
+                if (e.detail > 1) return // a double-click would pause what it just started
+                if (isCurrent) togglePlay()
+                else play(track, context)
+              }}
               aria-label={`Play ${track.title}`}
             >
               <Play size={13} fill="currentColor" />
@@ -923,7 +991,8 @@ const TrackRow = memo(function TrackRow({
           </div>
         </div>
       </div>
-      <div className="trow__plays">{fmtCount(track.playCount)} plays</div>
+      {/* The built-in catalogues don't know their play counts and say 0. */}
+      <div className="trow__plays">{!!track.playCount && `${fmtCount(track.playCount)} plays`}</div>
       <div className="trow__actions">
         {canStartRadio(track) && (
           // Available on every page — inside a playlist this is how to leave
@@ -971,6 +1040,7 @@ const TrackRow = memo(function TrackRow({
 
 const TLIST_PAGE = 60
 
+/** Give it a `key` where one instance would be reused for a different list. */
 export function TrackList({
   tracks,
   context,
@@ -984,11 +1054,9 @@ export function TrackList({
   // Render incrementally: some baked lists are 700+ rows, and mounting them all
   // at once makes opening the view slow and janky. Show a page, then load more
   // as the sentinel scrolls into view.
-  const [shown, setShown] = useState(() => Math.min(tracks.length, TLIST_PAGE))
+  const [limit, setLimit] = useState(TLIST_PAGE)
+  const shown = Math.min(limit, tracks.length)
   const sentinelRef = useRef<HTMLDivElement>(null)
-
-  // Reset the window whenever the list itself changes (new lane / view).
-  useEffect(() => setShown(Math.min(tracks.length, TLIST_PAGE)), [tracks])
 
   useEffect(() => {
     if (shown >= tracks.length) return
@@ -996,9 +1064,7 @@ export function TrackList({
     if (!el) return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShown((s) => Math.min(tracks.length, s + TLIST_PAGE))
-        }
+        if (entries.some((e) => e.isIntersecting)) setLimit((n) => n + TLIST_PAGE)
       },
       { rootMargin: '800px 0px' },
     )
@@ -1109,7 +1175,7 @@ function HomeNowPlaying() {
 }
 
 function HomeView() {
-  const { navigate, setQuery } = useNav()
+  const { navigate, browse, setQuery } = useNav()
   const {
     playContext,
     playRadio,
@@ -1126,6 +1192,7 @@ function HomeView() {
   const [playlists, setPlaylists] = useState<Playlist[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -1166,14 +1233,16 @@ function HomeView() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [attempt])
 
   if (loading) return <Loading label="Loading your music" />
-  if (err && !trending.length) return <ErrorState message={err} />
+  if (err && !trending.length)
+    return <ErrorState message={err} onRetry={() => setAttempt((n) => n + 1)} />
 
   const hero = trending[0]
   const heroLiked = hero ? isLiked(hero.id) : false
-  const heroPlaying = !!hero && currentTrack?.id === hero.id && isPlaying
+  const heroCurrent = !!hero && currentTrack?.id === hero.id
+  const heroPlaying = heroCurrent && isPlaying
   const albums = trending.slice(1, 5)
   const listRows = trending.slice(0, 8)
 
@@ -1185,7 +1254,13 @@ function HomeView() {
             <section className="hmhero">
               <div
                 className="hmhero__img"
-                style={{ backgroundImage: `url(${hero.artworkLarge}), url(${hero.artwork})` }}
+                // YouTube answers for a missing large picture with a grey one.
+                style={{
+                  backgroundImage:
+                    hero.source === 'youtube'
+                      ? `url(${hero.artwork})`
+                      : `url(${hero.artworkLarge}), url(${hero.artwork})`,
+                }}
                 aria-hidden
               />
               <div className="hmhero__veil" />
@@ -1210,7 +1285,7 @@ function HomeView() {
                 <div className="hmhero__actions">
                   <button
                     className="hmhero__play"
-                    onClick={() => (heroPlaying ? togglePlay() : playContext(trending, hero.id, 'Trending'))}
+                    onClick={() => (heroCurrent ? togglePlay() : playContext(trending, hero.id, 'Trending'))}
                   >
                     {heroPlaying ? (
                       <Pause size={18} fill="#fff" />
@@ -1233,7 +1308,7 @@ function HomeView() {
 
           <div className="sub-head">
             <h3>Top Albums</h3>
-            <button className="section__all" onClick={() => navigate({ type: 'search' }, 'browse')}>
+            <button className="section__all" onClick={browse}>
               Show all
             </button>
           </div>
@@ -1246,7 +1321,7 @@ function HomeView() {
           <MadeForYou />
 
           {recent.length > 0 && (
-            <Section title="Jump back in" onShowAll={() => navigate({ type: 'library' }, 'song')}>
+            <Section title="Jump back in">
               {recent.slice(0, 10).map((t) => (
                 <TrackCard key={t.id} track={t} context={recent} />
               ))}
@@ -1277,10 +1352,7 @@ function HomeView() {
           )}
 
           {playlists.length > 0 && (
-            <Section
-              title="Popular playlists"
-              onShowAll={() => navigate({ type: 'search' }, 'browse')}
-            >
+            <Section title="Popular playlists" onShowAll={browse}>
               {playlists.slice(0, 10).map((p) => (
                 <PlaylistCard key={p.id} playlist={p} />
               ))}
@@ -1292,7 +1364,7 @@ function HomeView() {
           <section className="hmpl">
             <div className="hmpl__head">
               <h3>Play Lists</h3>
-              <button className="section__all" onClick={() => navigate({ type: 'search' }, 'browse')}>
+              <button className="section__all" onClick={browse}>
                 More
               </button>
             </div>
@@ -1339,6 +1411,7 @@ function GenreView({ genre, name }: { genre: string; name: string }) {
     let cancelled = false
     setLoading(true)
     setErr(null)
+    setTracks([])
     fetchTrending(genre || undefined)
       .then((t) => !cancelled && setTracks(t))
       .catch(() => !cancelled && setErr('Could not load this genre.'))
@@ -1412,152 +1485,176 @@ function MobileSearchField() {
   )
 }
 
-// Paste a Spotify playlist/album/track link → read its songs, match each to a
-// playable version from our sources (YouTube/Audius), and play. Spotify audio
-// itself is licensed and can't be streamed, so we play matched versions.
-function ImportView({ url }: { url: string }) {
-  const { playTrack, appendToContext } = usePlayer()
+interface ImportJob {
+  data: SpotifyImport
+  /** The playlist being filled; null when the songs go to the queue. */
+  savedId: string | null
+  name: string
+  scanned: number
+  matched: number
+  done: boolean
+}
+
+interface ImportValue {
+  /** By Spotify link. */
+  jobs: Record<string, ImportJob>
+  /** Match the songs and put them in a new playlist, or with no name, play them. */
+  startImport: (url: string, data: SpotifyImport, saveAs?: string) => Promise<void>
+  /** Drop a finished import, so opening its link again offers to import again. */
+  forget: (url: string) => void
+}
+
+const ImportContext = createContext<ImportValue | null>(null)
+const useImports = () => {
+  const ctx = useContext(ImportContext)
+  if (!ctx) throw new Error('useImports must be inside ImportProvider')
+  return ctx
+}
+
+// Runs the Spotify imports. It sits above the pages because an import has to go
+// on after its page is left, for one to open the playlist it is filling.
+function ImportProvider({ children }: { children: ReactNode }) {
+  const { playTrack, appendToContext, queue } = usePlayer()
   const { createPlaylist, addToPlaylist } = usePlaylists()
-  const { navigate } = useNav()
-  const [data, setData] = useState<SpotifyImport | null>(null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'importing' | 'done' | 'error'>(
-    'loading',
-  )
-  const [error, setError] = useState('')
-  const [matched, setMatched] = useState(0)
-  const [scanned, setScanned] = useState(0)
-  const [name, setName] = useState('')
-  const [savedId, setSavedId] = useState<string | null>(null)
-  const cancelRef = useRef(false)
+  const [jobs, setJobs] = useState<Record<string, ImportJob>>({})
 
-  useEffect(() => {
-    cancelRef.current = false
-    setStatus('loading')
-    setData(null)
-    setError('')
-    setMatched(0)
-    setScanned(0)
-    setSavedId(null)
-    fetchSpotifyImport(url)
-      .then((d) => {
-        if (cancelRef.current) return
-        setData(d)
-        // Prefill with Spotify's own name: that is almost always what someone
-        // wants, and pre-filling turns "name this" from a chore into a glance.
-        setName(d.name || 'Imported playlist')
-        setStatus('ready')
-      })
-      .catch((e) => {
-        if (cancelRef.current) return
-        setError(String(e?.message || e))
-        setStatus('error')
-      })
-    return () => {
-      cancelRef.current = true
+  // The queue the current "Just play" import is adding to. It only ever grows at
+  // the end; any other change means something else was played, and the import
+  // must leave that alone.
+  const feedRef = useRef<{ queue: Track[] } | null>(null)
+  useLayoutEffect(() => {
+    const feed = feedRef.current
+    if (!feed || queue === feed.queue) return
+    if (queue.length > feed.queue.length && feed.queue.every((t, i) => queue[i] === t))
+      feed.queue = queue
+    else feedRef.current = null
+  }, [queue])
+
+  const startImport = async (url: string, data: SpotifyImport, saveAs?: string) => {
+    // The playlist row is created FIRST and filled as matches arrive, so it
+    // shows up in the sidebar immediately and the user can watch it populate
+    // rather than waiting on a spinner.
+    const savedId = saveAs ? createPlaylist(saveAs) : null
+    let job: ImportJob = { data, savedId, name: saveAs ?? '', scanned: 0, matched: 0, done: false }
+    const update = (patch: Partial<ImportJob>) => {
+      job = { ...job, ...patch }
+      setJobs((all) => ({ ...all, [url]: job }))
     }
-  }, [url])
+    update({})
 
-  /**
-   * Resolve every Spotify reference to a playable track, handing them to
-   * `onTrack` IN ORDER.
-   *
-   * Ordering is the whole reason for the results/appendIdx bookkeeping: workers
-   * finish out of order, so emitting on completion would scramble the playlist.
-   * Instead each result parks at its own index and we drain the prefix that has
-   * become contiguous — which keeps the saved playlist in Spotify's order.
-   */
-  const resolveAll = async (onTrack: (t: Track) => boolean) => {
-    if (!data) return
-    setStatus('importing')
-    setMatched(0)
-    setScanned(0)
-    const refs = data.tracks
-    const results: (Track | null | undefined)[] = new Array(refs.length).fill(undefined)
-    let appendIdx = 0
-    const flush = () => {
-      while (appendIdx < results.length && results[appendIdx] !== undefined) {
-        const t = results[appendIdx]
-        // Count what was actually taken, so a skipped duplicate doesn't inflate
-        // "saved N of M".
-        if (t && onTrack(t)) setMatched((m) => m + 1)
-        appendIdx++
+    // From here on, so that something played before the first match arrives
+    // isn't cut off by it.
+    let feed: typeof feedRef.current = savedId ? null : (feedRef.current = { queue })
+    let started = false
+    const queued = new Set<string>()
+    const replaced = () => !!feed && feedRef.current !== feed
+
+    // Returns how many were actually taken, so a skipped duplicate doesn't
+    // inflate "saved N of M": two Spotify tracks often resolve to one video.
+    const take = (songs: Track[]): number => {
+      if (savedId) return addToPlaylist(savedId, songs)
+      const fresh = songs.filter((t) => !queued.has(t.id) && queued.add(t.id))
+      if (!fresh.length) return 0
+      if (started) appendToContext(fresh)
+      else {
+        started = true
+        feed = feedRef.current = { queue: fresh }
+        playTrack(fresh[0], fresh)
       }
+      return fresh.length
     }
+
+    /**
+     * Resolve every Spotify reference to a playable track, handing them to
+     * `take` IN ORDER.
+     *
+     * Ordering is the whole reason for the results/drained bookkeeping: workers
+     * finish out of order, so emitting on completion would scramble the playlist.
+     * Instead each result parks at its own index and we drain the prefix that has
+     * become contiguous — which keeps the saved playlist in Spotify's order.
+     */
+    const refs = data.tracks
+    const results: (Track | null)[] = []
+    let drained = 0
     let i = 0
     const worker = async () => {
-      while (i < refs.length && !cancelRef.current) {
+      while (i < refs.length && !replaced()) {
         const idx = i++
-        const resolved = (await resolveTrack(refs[idx])) ?? null
-        if (cancelRef.current) return // bailed out mid-resolve — don't touch playback
-        results[idx] = resolved
-        setScanned((s) => s + 1)
-        flush()
+        const found = await resolveTrack(refs[idx])
+        if (replaced()) return // something else was played meanwhile
+        results[idx] = found
+        const songs: Track[] = []
+        while (results[drained] !== undefined) {
+          const t = results[drained++]
+          if (t) songs.push(t)
+        }
+        update({ scanned: job.scanned + 1, matched: job.matched + take(songs) })
       }
     }
     // resolve a few at a time so playback starts fast and the queue fills in order
     await Promise.all([worker(), worker(), worker(), worker()])
-    if (!cancelRef.current) setStatus('done')
+    update({ done: true })
   }
 
-  // Save into the user's own playlists. The playlist row is created FIRST and
-  // filled as matches arrive, so it shows up in the sidebar immediately and the
-  // user can watch it populate rather than waiting on a spinner.
-  const save = async () => {
-    const title = name.trim() || data?.name || 'Imported playlist'
-    const id = await createPlaylist(title)
-    if (!id) {
-      setError('Could not create the playlist.')
-      setStatus('error')
-      return
+  const forget = (url: string) =>
+    setJobs((all) => {
+      if (!all[url]?.done) return all
+      const { [url]: _, ...rest } = all
+      return rest
+    })
+
+  return (
+    <ImportContext.Provider value={{ jobs, startImport, forget }}>{children}</ImportContext.Provider>
+  )
+}
+
+// Paste a Spotify playlist/album/track link → read its songs, match each to a
+// playable version from our sources (YouTube/Audius), and play. Spotify audio
+// itself is licensed and can't be streamed, so we play matched versions.
+function ImportView({ url }: { url: string }) {
+  const { jobs, startImport, forget } = useImports()
+  const { navigate } = useNav()
+  const job = jobs[url]
+  const [data, setData] = useState<SpotifyImport | null>(job?.data ?? null)
+  const [error, setError] = useState('')
+  const [name, setName] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    // Coming back to an import that is still running: its list is already here.
+    if (!data)
+      fetchSpotifyImport(url)
+        .then((d) => {
+          if (cancelled) return
+          setData(d)
+          // Prefill with Spotify's own name: that is almost always what someone
+          // wants, and pre-filling turns "name this" from a chore into a glance.
+          setName(d.name || 'Imported playlist')
+        })
+        .catch((e) => !cancelled && setError(String(e?.message || e)))
+    return () => {
+      cancelled = true
+      forget(url)
     }
-    setSavedId(id)
+  }, [url])
 
-    // Dedupe here rather than relying on addToPlaylist's own guard: that guard
-    // reads a ref refreshed in an effect, which cannot run between the
-    // synchronous calls this loop makes. Its local check would still keep the
-    // playlist right, but the un-awaited cloud insert would fire twice and leave
-    // a duplicate row that only appears after the next reload. Two Spotify
-    // tracks resolving to one YouTube video is common enough in a playlist that
-    // this is a when, not an if.
-    const added = new Set<string>()
-    await resolveAll((t) => {
-      if (added.has(t.id)) return false
-      added.add(t.id)
-      addToPlaylist(id, t)
-      return true
-    })
-  }
-
-  const start = async () => {
-    let started = false
-    await resolveAll((t) => {
-      if (!started) {
-        started = true
-        playTrack(t, [t])
-      } else {
-        appendToContext([t])
-      }
-      return true
-    })
-  }
-
-  if (status === 'loading')
+  if (!data && !error)
     return (
       <div className="import import--state">
         <span className="spinner" />
         <p>Reading the Spotify link…</p>
       </div>
     )
-  if (status === 'error' || !data)
+  if (!data)
     return (
       <div className="import import--state">
-        <p className="import__err">{error || 'Could not read that link.'}</p>
+        <p className="import__err">{error}</p>
         <p className="import__errsub">Public Spotify playlist, album or track links only.</p>
       </div>
     )
 
   const total = data.tracks.length
-  const pct = total ? Math.round((scanned / total) * 100) : 0
+  const save = () => void startImport(url, data, name.trim())
   return (
     <div className="import">
       <div className="import__head">
@@ -1576,10 +1673,12 @@ function ImportView({ url }: { url: string }) {
             {data.name}
           </h1>
           <span className="import__count">
-            {data.total} song{data.total === 1 ? '' : 's'}
+            {data.truncated && data.total <= total
+              ? `First ${total} songs — Spotify doesn’t share the rest`
+              : `${data.total} song${data.total === 1 ? '' : 's'}`}
             {data.total > total ? ` · importing first ${total}` : ''}
           </span>
-          {status === 'ready' && (
+          {!job && (
             <div className="import__save">
               <label className="import__label" htmlFor="import-name">
                 Save to your playlists as
@@ -1590,40 +1689,40 @@ function ImportView({ url }: { url: string }) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && name.trim()) void save()
+                  if (e.key === 'Enter' && name.trim()) save()
                 }}
                 placeholder="Playlist name"
                 maxLength={80}
                 autoFocus
               />
               <div className="import__btns">
-                <button className="import__cta" onClick={() => void save()} disabled={!name.trim()}>
+                <button className="import__cta" onClick={save} disabled={!name.trim()}>
                   <ListPlus size={17} /> Save playlist
                 </button>
-                <button className="btn-ghost" onClick={() => void start()}>
+                <button className="btn-ghost" onClick={() => void startImport(url, data)}>
                   <Play size={15} /> Just play
                 </button>
               </div>
             </div>
           )}
-          {(status === 'importing' || status === 'done') && (
+          {job && (
             <div className="import__prog">
               <div className="import__bar">
-                <span style={{ width: `${status === 'done' ? 100 : pct}%` }} />
+                <span
+                  style={{ width: `${job.done ? 100 : Math.round((job.scanned / total) * 100)}%` }}
+                />
               </div>
               <span className="import__progtxt">
-                {status === 'done'
-                  ? savedId
-                    ? `✓ Saved ${matched} of ${total} songs to “${name.trim()}”`
-                    : `✓ Added ${matched} of ${total} songs to your queue`
-                  : savedId
-                    ? `Matching… ${scanned}/${total} · ${matched} saved`
-                    : `Matching… ${scanned}/${total} · ${matched} added`}
+                {job.done
+                  ? job.savedId
+                    ? `✓ Saved ${job.matched} of ${total} songs to “${job.name}”`
+                    : `✓ Added ${job.matched} of ${total} songs to your queue`
+                  : `Matching… ${job.scanned}/${total} · ${job.matched} ${job.savedId ? 'saved' : 'added'}`}
               </span>
-              {status === 'done' && savedId && (
+              {job.done && job.savedId && (
                 <button
                   className="import__open"
-                  onClick={() => navigate({ type: 'myplaylist', id: savedId }, 'playlists')}
+                  onClick={() => navigate({ type: 'myplaylist', id: job.savedId! }, 'playlists')}
                 >
                   Open playlist <ChevronRight size={15} />
                 </button>
@@ -1657,37 +1756,39 @@ function SearchView() {
   const [playlists, setPlaylists] = useState<Playlist[]>([])
   const [yt, setYt] = useState<Track[]>([])
   const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const q = query.trim()
+    setTracks([])
+    setPlaylists([])
+    setYt([])
+    setFailed(false)
     // A pasted Spotify link is handled by <ImportView>, not normal search.
     if (!q || parseSpotifyUrl(q)) {
-      setTracks([])
-      setPlaylists([])
-      setYt([])
       setLoading(false)
       return
     }
     setLoading(true)
     let cancelled = false
     const id = setTimeout(() => {
-      const audius = Promise.all([searchTracks(q), searchPlaylists(q)])
-        .then(([t, p]) => {
-          if (cancelled) return
-          setTracks(t)
-          setPlaylists(p)
-        })
-        .catch(() => {})
-      const ytp = searchYT(q)
-        .then((r) => !cancelled && setYt(r))
-        .catch(() => !cancelled && setYt([]))
-      Promise.all([audius, ytp]).finally(() => !cancelled && setLoading(false))
+      // Each source is shown as soon as it answers, and fails on its own.
+      const show = <T,>(search: Promise<T[]>, set: (found: T[]) => void) =>
+        search
+          .then((found) => !cancelled && set(found))
+          .catch(() => !cancelled && setFailed(true))
+      Promise.all([
+        show(searchYT(q), setYt),
+        show(searchTracks(q), setTracks),
+        show(searchPlaylists(q), setPlaylists),
+      ]).finally(() => !cancelled && setLoading(false))
     }, 350)
     return () => {
       cancelled = true
       clearTimeout(id)
     }
-  }, [query])
+  }, [query, attempt])
 
   const spotify = parseSpotifyUrl(query.trim())
   if (spotify) {
@@ -1750,7 +1851,7 @@ function SearchView() {
     )
   }
 
-  const nothing = !loading && !tracks.length && !playlists.length && !yt.length
+  const nothing = !tracks.length && !playlists.length && !yt.length
 
   return (
     <div className="view">
@@ -1762,14 +1863,22 @@ function SearchView() {
         </div>
       </div>
 
-      {loading ? (
+      {nothing && loading ? (
         <Loading label="Searching" />
+      ) : nothing && failed ? (
+        <ErrorState
+          message="Search isn’t working right now."
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
       ) : nothing ? (
         <div className="state">
           <p>No results found.</p>
         </div>
       ) : (
         <>
+          {loading && (
+            <div className="spinner spinner--sm" role="status" aria-label="Still searching" />
+          )}
           {yt.length > 0 && (
             <>
               <div className="sub-head">
@@ -1894,7 +2003,7 @@ function HindiView() {
           <p>No songs found for this lane.</p>
         </div>
       ) : (
-        <TrackList tracks={tracks} />
+        <TrackList key={chip} tracks={tracks} />
       )}
     </div>
   )
@@ -1990,7 +2099,7 @@ function HollywoodView() {
           <p>No songs found for this artist.</p>
         </div>
       ) : (
-        <TrackList tracks={tracks} />
+        <TrackList key={chip} tracks={tracks} />
       )}
     </div>
   )
@@ -2141,7 +2250,7 @@ function ArtistView({ name }: { name: string }) {
           <p>No songs found for this artist.</p>
         </div>
       ) : (
-        <TrackList tracks={tracks} />
+        <TrackList key={name} tracks={tracks} />
       )}
     </div>
   )
@@ -2235,7 +2344,7 @@ function PodcastsView() {
           <p>No episodes found for this show.</p>
         </div>
       ) : (
-        <TrackList tracks={tracks} />
+        <TrackList key={chip} tracks={tracks} />
       )}
     </div>
   )
@@ -2244,7 +2353,7 @@ function PodcastsView() {
 // Live internet radio — always-on SomaFM stations streamed through the audio
 // element. 0 quota, no search.
 function RadioView() {
-  const { playTrack, currentTrack, isPlaying } = usePlayer()
+  const { playTrack, togglePlay, currentTrack, isPlaying } = usePlayer()
   return (
     <div className="view">
       <header className="phead">
@@ -2266,7 +2375,7 @@ function RadioView() {
             <button
               key={s.id}
               className={`radiocard ${cur ? 'is-current' : ''}`}
-              onClick={() => playTrack(s, [s], 'Live radio')}
+              onClick={() => (cur ? togglePlay() : playTrack(s, [s], 'Live radio'))}
             >
               <Cover src={s.artwork} alt={s.title} className="radiocard__art" />
               <span className="radiocard__meta">
@@ -2374,7 +2483,7 @@ function StationView({ q, name }: { q: string; name: string }) {
           <p>No songs found for this station.</p>
         </div>
       ) : (
-        <TrackList tracks={tracks} />
+        <TrackList key={name} tracks={tracks} />
       )}
     </div>
   )
@@ -2437,15 +2546,19 @@ function PlaylistView({ id }: { id: string }) {
 // Share toggles for a playlist you own: public link + collaborative, with a
 // copyable link. Cloud-only (needs sign-in so the playlist lives in Supabase).
 function ShareControls({ pl }: { pl: UserPlaylist }) {
-  const { setShare } = usePlaylists()
+  const { setShare, waiting } = usePlaylists()
   const { user } = useAuth()
   const [copied, setCopied] = useState(false)
-  const link = `${window.location.origin}/?pl=${pl.id}`
+  const linkRef = useRef<HTMLInputElement>(null)
+  const link = `${webOrigin()}/?pl=${pl.id}`
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link)
     } catch {
-      /* clipboard may be blocked; the field is selectable as a fallback */
+      // clipboard may be blocked; the field is selectable as a fallback
+      linkRef.current?.focus()
+      linkRef.current?.select()
+      return
     }
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
@@ -2485,9 +2598,13 @@ function ShareControls({ pl }: { pl: UserPlaylist }) {
           <span className="switch__sl" />
         </span>
       </label>
+      {/* Turning a link off doesn't count until the account knows. */}
+      <div className="share__wait" role="status">
+        {waiting && 'Saving to your account… Changes here take effect once that is done.'}
+      </div>
       {(pl.isPublic || pl.isCollaborative) && (
         <div className="share__link">
-          <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
+          <input ref={linkRef} readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
           <button className="btn-solid" onClick={copy}>
             {copied ? (
               <>
@@ -2507,14 +2624,13 @@ function ShareControls({ pl }: { pl: UserPlaylist }) {
 
 function MyPlaylistView({ id }: { id: string }) {
   const { getPlaylist, renamePlaylist, deletePlaylist, removeFromPlaylist } = usePlaylists()
-  const { navigate } = useNav()
+  const { navigate, browse } = useNav()
   const pl = getPlaylist(id)
   const [editing, setEditing] = useState(false)
-  const [nameVal, setNameVal] = useState(pl?.name || '')
+  const [nameVal, setNameVal] = useState('')
 
-  useEffect(() => {
-    setNameVal(pl?.name || '')
-  }, [pl?.name])
+  // The same view is reused when another playlist is opened.
+  useEffect(() => setEditing(false), [id])
 
   if (!pl) {
     return (
@@ -2563,13 +2679,7 @@ function MyPlaylistView({ id }: { id: string }) {
               <button className="btn-solid" onClick={save}>
                 Save
               </button>
-              <button
-                className="btn-ghost"
-                onClick={() => {
-                  setEditing(false)
-                  setNameVal(pl.name)
-                }}
-              >
+              <button className="btn-ghost" onClick={() => setEditing(false)}>
                 Cancel
               </button>
             </div>
@@ -2578,7 +2688,10 @@ function MyPlaylistView({ id }: { id: string }) {
               {pl.name}
               <button
                 className="acct-editbtn"
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  setNameVal(pl.name)
+                  setEditing(true)
+                }}
                 aria-label="Rename playlist"
               >
                 <Pencil size={16} />
@@ -2599,11 +2712,11 @@ function MyPlaylistView({ id }: { id: string }) {
       </header>
       <ShareControls pl={pl} />
       {pl.tracks.length ? (
-        <TrackList tracks={pl.tracks} onRemove={(t) => removeFromPlaylist(pl.id, t.id)} />
+        <TrackList key={id} tracks={pl.tracks} onRemove={(t) => removeFromPlaylist(pl.id, t.id)} />
       ) : (
         <div className="state">
           <p>This playlist is empty. Add songs with the + button on any track.</p>
-          <button className="btn-follow" onClick={() => navigate({ type: 'search' }, 'browse')}>
+          <button className="btn-follow" onClick={browse}>
             Find songs to add
           </button>
         </div>
@@ -2615,28 +2728,45 @@ function MyPlaylistView({ id }: { id: string }) {
 // Inline search to add songs to a collaborative playlist you don't own.
 function SharedAddBox({
   playlistId,
+  tracks,
   onAdded,
 }: {
   playlistId: string
+  tracks: Track[]
   onAdded: (t: Track) => void
 }) {
   const [q, setQ] = useState('')
   const [results, setResults] = useState<Track[]>([])
   const [loading, setLoading] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [err, setErr] = useState('')
+  const latest = useRef(0)
+  const add = async (t: Track) => {
+    setErr('')
+    setAdding(true)
+    const result = await cloudAddToPlaylist(playlistId, [t])
+    setAdding(false)
+    if (result === 'ok') onAdded(t)
+    else if (result === 'retry')
+      setErr('Could not add that song. Check your connection, then try again.')
+    else setErr('You can no longer add songs to this playlist.')
+  }
   const search = async () => {
     const query = q.trim()
     if (!query) return
+    const n = ++latest.current
     setLoading(true)
     try {
       const [yt, au] = await Promise.all([
         searchYT(query).catch(() => [] as Track[]),
         searchTracks(query).catch(() => [] as Track[]),
       ])
+      if (n !== latest.current) return // a newer search has started
       const seen = new Set<string>()
       const merged = [...yt, ...au].filter((t) => t.id && !seen.has(t.id) && seen.add(t.id))
       setResults(merged.slice(0, 8))
     } finally {
-      setLoading(false)
+      if (n === latest.current) setLoading(false)
     }
   }
   return (
@@ -2655,25 +2785,31 @@ function SharedAddBox({
         </button>
       </div>
       {loading && <Loading label="Searching" />}
-      {results.map((t) => (
-        <div className="shadd__row" key={t.id}>
-          <Cover src={t.artwork} alt={t.title} className="shadd__art" />
-          <span className="shadd__meta">
-            <b title={t.title}>{t.title}</b>
-            <i title={t.artist}>{t.artist}</i>
-          </span>
-          <button
-            className="shadd__add"
-            onClick={() => {
-              cloudAddToPlaylist(playlistId, t)
-              onAdded(t)
-            }}
-            aria-label="Add to playlist"
-          >
-            <Plus size={16} />
-          </button>
-        </div>
-      ))}
+      {err && (
+        <p className="login__err" role="alert">
+          {err}
+        </p>
+      )}
+      {results.map((t) => {
+        const has = tracks.some((x) => x.id === t.id)
+        return (
+          <div className="shadd__row" key={t.id}>
+            <Cover src={t.artwork} alt={t.title} className="shadd__art" />
+            <span className="shadd__meta">
+              <b title={t.title}>{t.title}</b>
+              <i title={t.artist}>{t.artist}</i>
+            </span>
+            <button
+              className="shadd__add"
+              onClick={() => void add(t)}
+              disabled={adding || has}
+              aria-label={has ? 'Already in this playlist' : 'Add to playlist'}
+            >
+              {has ? <Check size={16} /> : <Plus size={16} />}
+            </button>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -2683,40 +2819,44 @@ function SharedAddBox({
 function SharedPlaylistView({ id }: { id: string }) {
   const { navigate } = useNav()
   const { user } = useAuth()
-  const { createPlaylist, addToPlaylist } = usePlaylists()
+  const { createPlaylist } = usePlaylists()
   const [data, setData] = useState<{
     playlist: { name: string; is_collaborative?: boolean }
     tracks: Track[]
   } | null>(null)
   const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    setErr(null)
+    setFailed(false)
     setData(null)
     setSaved(false)
     cloudFetchPublicPlaylist(id)
-      .then((d) => {
-        if (cancelled) return
-        if (!d) setErr('This playlist is private or no longer shared.')
-        else setData(d)
-      })
-      .catch(() => !cancelled && setErr('Could not load this playlist.'))
+      .then((d) => !cancelled && setData(d))
+      .catch(() => !cancelled && setFailed(true))
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, attempt])
 
   if (loading) return <Loading label="Loading shared playlist" />
-  if (err || !data)
+  if (failed)
+    return (
+      <ErrorState
+        message="Could not load this playlist."
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    )
+  if (!data)
     return (
       <div className="view">
         <div className="state">
-          <p>{err || 'Playlist not found.'}</p>
+          <p>This playlist is private or no longer shared.</p>
           <button className="btn-follow" onClick={() => navigate({ type: 'home' }, 'home')}>
             Go home
           </button>
@@ -2726,9 +2866,8 @@ function SharedPlaylistView({ id }: { id: string }) {
 
   const { playlist, tracks } = data
   const collab = !!playlist.is_collaborative
-  const saveCopy = async () => {
-    const newId = await createPlaylist(`${playlist.name} (copy)`)
-    for (const t of tracks) addToPlaylist(newId, t)
+  const saveCopy = () => {
+    createPlaylist(`${playlist.name} (copy)`, tracks)
     setSaved(true)
   }
 
@@ -2768,6 +2907,7 @@ function SharedPlaylistView({ id }: { id: string }) {
           </div>
           <SharedAddBox
             playlistId={id}
+            tracks={tracks}
             onAdded={(t) =>
               setData((d) =>
                 d
@@ -2797,9 +2937,35 @@ function SharedPlaylistView({ id }: { id: string }) {
 
 function LibraryView() {
   const { liked } = usePlayer()
-  const { navigate } = useNav()
+  const { playlists } = usePlaylists()
+  const { navigate, browse } = useNav()
   return (
     <div className="view">
+      {/* Phones have no sidebar, so this is where playlists are opened there. */}
+      {playlists.length > 0 && (
+        <Section title="Your playlists">
+          {playlists.map((p) => (
+            <div
+              key={p.id}
+              className="card"
+              onClick={() => navigate({ type: 'myplaylist', id: p.id })}
+            >
+              <div className="card__art">
+                <Cover src={p.tracks[0]?.artwork} alt={p.name} />
+                <button className="card__play" aria-label={`Open ${p.name}`}>
+                  <Play size={18} fill="#fff" />
+                </button>
+              </div>
+              <div className="card__title" title={p.name}>
+                {p.name}
+              </div>
+              <div className="card__sub">
+                {p.tracks.length} song{p.tracks.length === 1 ? '' : 's'}
+              </div>
+            </div>
+          ))}
+        </Section>
+      )}
       <header className="phead">
         <div className="phead__cover phead__cover--liked">
           <Heart size={64} fill="#fff" />
@@ -2820,7 +2986,7 @@ function LibraryView() {
       ) : (
         <div className="state">
           <p>Songs you like will appear here.</p>
-          <button className="btn-follow" onClick={() => navigate({ type: 'search' }, 'browse')}>
+          <button className="btn-follow" onClick={browse}>
             Find something to like
           </button>
         </div>
@@ -3007,12 +3173,12 @@ function CloudHistory() {
     }
     let cancelled = false
     cloudFetchHistory(40)
-      .then((t) => !cancelled && setTracks(t))
+      .then((t) => !cancelled && t && setTracks(t))
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [user?.email])
+  }, [user?.id])
 
   if (!user || !tracks.length) return null
   return (
@@ -3036,8 +3202,10 @@ function CloudHistory() {
 // Back up / restore the whole library (liked songs + playlists) as a JSON file.
 // Works for everyone — no account needed — and re-imports merge (never duplicate).
 function LibraryTransfer() {
-  const { liked, toggleLike, isLiked } = usePlayer()
-  const { playlists, createPlaylist, addToPlaylist } = usePlaylists()
+  const { liked, likeAll } = usePlayer()
+  const { playlists, createPlaylist, addToPlaylist, sync } = usePlaylists()
+  const playlistsRef = useRef(playlists)
+  playlistsRef.current = playlists
   const [status, setStatus] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -3052,7 +3220,8 @@ function LibraryTransfer() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `synapz-library-${new Date().toISOString().slice(0, 10)}.json`
+    // Swedish dates are written 2026-03-05, and in local time.
+    a.download = `synapz-library-${new Date().toLocaleDateString('sv')}.json`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -3060,27 +3229,21 @@ function LibraryTransfer() {
   const importLib = async (file: File) => {
     setStatus('Importing…')
     try {
+      // Right after signing in the account's playlists may not be here yet, and
+      // merging into nothing would make a second copy of each.
+      await sync()
       const data = JSON.parse(await file.text())
-      const lk: Track[] = Array.isArray(data.liked) ? data.liked : []
-      let songs = 0
-      for (const t of lk) {
-        if (t && t.id && !isLiked(t.id)) {
-          toggleLike(t)
-          songs++
-        }
-      }
-      let pls = 0
-      const incoming = Array.isArray(data.playlists) ? data.playlists : []
-      for (const p of incoming) {
-        if (!p?.name || !Array.isArray(p.tracks)) continue
-        const id = await createPlaylist(String(p.name))
-        for (const t of p.tracks) if (t?.id) addToPlaylist(id, t)
-        pls++
-      }
+      const { songs, playlists: pls } = importLibrary(
+        data,
+        { playlists: playlistsRef.current, likeAll, createPlaylist, addToPlaylist },
+        isDesktop(), // the only place a file on this computer can be played
+      )
       setStatus(
-        `Imported ${songs} liked song${songs === 1 ? '' : 's'} and ${pls} playlist${
-          pls === 1 ? '' : 's'
-        }.`,
+        songs || pls
+          ? `Imported ${songs} liked song${songs === 1 ? '' : 's'} and ${pls} playlist${
+              pls === 1 ? '' : 's'
+            }.`
+          : 'Nothing new to import from that file.',
       )
     } catch {
       setStatus('Could not read that file — make sure it’s a Synapz export.')
@@ -3122,7 +3285,8 @@ function AccountView() {
   const { navigate, setQuery } = useNav()
   const [stats, setStats] = useState(() => getStats())
   const [editing, setEditing] = useState(false)
-  const [nameVal, setNameVal] = useState(user?.name || '')
+  const [nameVal, setNameVal] = useState('')
+  const [nameErr, setNameErr] = useState(false)
 
   // Refresh while the page is open so the live listening timer ticks.
   useEffect(() => {
@@ -3149,7 +3313,8 @@ function AccountView() {
       try {
         await rename(n)
       } catch {
-        /* ignore */
+        setNameErr(true)
+        return
       }
     }
     setEditing(false)
@@ -3186,20 +3351,27 @@ function AccountView() {
               <button className="btn-solid" onClick={saveName}>
                 Save
               </button>
-              <button
-                className="btn-ghost"
-                onClick={() => {
-                  setEditing(false)
-                  setNameVal(user?.name || '')
-                }}
-              >
+              <button className="btn-ghost" onClick={() => setEditing(false)}>
                 Cancel
               </button>
+              {nameErr && (
+                <span className="login__err" role="alert">
+                  Could not save your name. Try again.
+                </span>
+              )}
             </div>
           ) : (
             <h1 className="acct-name">
-              {user?.name}
-              <button className="acct-editbtn" onClick={() => setEditing(true)} aria-label="Edit name">
+              {user.name}
+              <button
+                className="acct-editbtn"
+                onClick={() => {
+                  setNameVal(user.name || '')
+                  setNameErr(false)
+                  setEditing(true)
+                }}
+                aria-label="Edit name"
+              >
                 <Pencil size={15} />
               </button>
             </h1>
@@ -3333,7 +3505,7 @@ function AccountView() {
               <div
                 className="trow"
                 key={x.track.id}
-                onDoubleClick={() => playRadio(x.track)}
+                onDoubleClick={(e) => !onButton(e) && playRadio(x.track)}
               >
                 <div className="trow__index">
                   <span className="trow__num">{i + 1}</span>
@@ -3403,6 +3575,7 @@ const MENU_ITEMS: { icon: typeof Home; label: string; section: string; view: Vie
   { icon: Clapperboard, label: 'Bollywood', section: 'hindi', view: { type: 'hindi' } },
   { icon: Film, label: 'Hollywood', section: 'hollywood', view: { type: 'hollywood' } },
   { icon: Mic2, label: 'Artists', section: 'artists', view: { type: 'artists' } },
+  { icon: Heart, label: 'Liked Songs', section: 'song', view: { type: 'library' } },
   { icon: Podcast, label: 'Podcasts', section: 'podcasts', view: { type: 'podcasts' } },
   { icon: Users, label: 'Friends', section: 'friends', view: { type: 'friends' } },
   { icon: HardDrive, label: 'Local files', section: 'local', view: { type: 'local' } },
@@ -3440,13 +3613,11 @@ function Sidebar() {
     if (view.type !== 'search') navigate({ type: 'search' }, 'browse')
   }
 
-  const submitCreate = async () => {
+  const submitCreate = () => {
     const n = plName.trim()
     setPlName('')
     setCreating(false)
-    if (!n) return
-    const id = await createPlaylist(n)
-    navigate({ type: 'myplaylist', id })
+    if (n) navigate({ type: 'myplaylist', id: createPlaylist(n) })
   }
 
   const initials = (user?.name || 'U')
@@ -3485,9 +3656,6 @@ function Sidebar() {
           </g>
         </svg>
         <span className="brand__name">Synapz</span>
-        <button className="brand__collapse" aria-label="Collapse">
-          <ChevronLeft size={16} />
-        </button>
       </div>
 
       <div className="search">
@@ -3687,7 +3855,16 @@ function LyricsPanel({ karaoke = false }: { karaoke?: boolean }) {
 
   useEffect(() => {
     if (activeIdx < 0) return
-    lineRefs.current[activeIdx]?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    // Not scrollIntoView: that scrolls every ancestor too, and takes the player's
+    // own controls off the screen with it.
+    const line = lineRefs.current[activeIdx]
+    const box = line?.closest('.lyrics')
+    if (!line || !box) return
+    const gap = line.getBoundingClientRect().top - box.getBoundingClientRect().top
+    box.scrollTo({
+      top: box.scrollTop + gap - (box.clientHeight - line.clientHeight) / 2,
+      behavior: 'smooth',
+    })
   }, [activeIdx])
 
   if (!currentTrack) return <div className="lyrics lyrics--empty">Nothing playing.</div>
@@ -3758,6 +3935,7 @@ function QueueRow({
   onDragStart,
   onDragOver,
   onDrop,
+  onDragEnd,
 }: {
   track: Track
   playing?: boolean
@@ -3767,6 +3945,7 @@ function QueueRow({
   onDragStart?: () => void
   onDragOver?: (e: React.DragEvent) => void
   onDrop?: () => void
+  onDragEnd?: () => void
 }) {
   return (
     <div
@@ -3775,7 +3954,8 @@ function QueueRow({
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
-      onDoubleClick={onPlay}
+      onDragEnd={onDragEnd}
+      onDoubleClick={(e) => !onButton(e) && onPlay?.()}
     >
       {draggable && (
         <span className="qrow__grip" aria-hidden>
@@ -3823,8 +4003,11 @@ function QueueList() {
     clearQueue,
   } = usePlayer()
   const dragIdx = useRef<number | null>(null)
-  const contextNext = queue.slice(index + 1)
-  const { playSource, autoplay } = usePlayer()
+  const { playSource, autoplay, shuffle } = usePlayer()
+  // Shuffle picks each next song only when the time comes, from the whole list.
+  const contextNext = queue
+    .map((track, i) => ({ track, i }))
+    .filter(({ i }) => (shuffle ? i !== index : i > index))
 
   if (!currentTrack && !userQueue.length && !contextNext.length)
     return <div className="queuepanel__empty">Your queue is empty. Play something to begin.</div>
@@ -3876,6 +4059,7 @@ function QueueList() {
                   moveInQueue(dragIdx.current, i)
                 dragIdx.current = null
               }}
+              onDragEnd={() => (dragIdx.current = null)}
             />
           ))}
         </>
@@ -3883,13 +4067,13 @@ function QueueList() {
       {contextNext.length > 0 && (
         <>
           <div className="queuepanel__label">
-            <span>Next up</span>
+            <span>{shuffle ? 'Up next, in random order' : 'Next up'}</span>
           </div>
-          {contextNext.map((t, i) => (
+          {contextNext.map(({ track, i }) => (
             <QueueRow
-              key={`c-${t.id}-${i}`}
-              track={t}
-              onPlay={() => playUpNext('context', index + 1 + i)}
+              key={`c-${track.id}-${i}`}
+              track={track}
+              onPlay={() => playUpNext('context', i)}
             />
           ))}
         </>
@@ -4141,6 +4325,9 @@ function NowPlaying() {
     muted,
     setVolume,
     toggleMute,
+    live,
+    queue,
+    userQueue,
   } = usePlayer()
   const [extrasOpen, setExtrasOpen] = useState(false)
   const [karaoke, setKaraoke] = useState(false)
@@ -4154,14 +4341,15 @@ function NowPlaying() {
 
   if (!fullscreen) return null
   const t = currentTrack
-  const dur = duration || t?.duration || 0
+  // A live station has no end to show and can't be seeked.
+  const dur = live ? 0 : duration || t?.duration || 0
   const liked = t ? isLiked(t.id) : false
 
   return (
     <div className="nowfs">
       <div
         className="nowfs__bg"
-        style={{ backgroundImage: t ? `url(${t.artworkLarge}), url(${t.artwork})` : undefined }}
+        style={{ backgroundImage: t ? `url(${t.artwork})` : undefined }}
       />
       <div className="nowfs__top">
         <span className="nowfs__src">Now playing</span>
@@ -4190,11 +4378,12 @@ function NowPlaying() {
               max={dur || 0}
               step={0.5}
               value={Math.min(progress, dur || 0)}
+              disabled={live}
               onChange={(e) => seek(Number(e.target.value))}
               style={fill(dur ? (progress / dur) * 100 : 0)}
               aria-label="Seek"
             />
-            <span>{fmtTime(dur)}</span>
+            <span>{live ? 'Live' : fmtTime(dur)}</span>
           </div>
           <div className="nowfs__controls">
             <button
@@ -4210,7 +4399,7 @@ function NowPlaying() {
             <button
               className="pplay pplay--lg"
               onClick={togglePlay}
-              disabled={!t}
+              disabled={!t && !userQueue.length && !queue.length}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isBuffering ? (
@@ -4322,6 +4511,9 @@ function Player() {
     cycleRepeat,
     toggleLike,
     isLiked,
+    live,
+    queue,
+    userQueue,
   } = usePlayer()
   const { setFullscreen, queueOpen, setQueueOpen, openFullscreen } = useUI()
   const [extrasOpen, setExtrasOpen] = useState(false)
@@ -4331,7 +4523,7 @@ function Player() {
   const barRef = useRef<HTMLDivElement>(null)
   useEffect(() => watchPlayerRect(barRef.current), [])
 
-  const dur = duration || currentTrack?.duration || 0
+  const dur = live ? 0 : duration || currentTrack?.duration || 0
   const liked = currentTrack ? isLiked(currentTrack.id) : false
 
   return (
@@ -4415,7 +4607,7 @@ function Player() {
             <button
               className="pplay"
               onClick={togglePlay}
-              disabled={!currentTrack}
+              disabled={!currentTrack && !userQueue.length && !queue.length}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isBuffering ? (
@@ -4464,11 +4656,12 @@ function Player() {
             max={dur || 0}
             step={0.5}
             value={Math.min(progress, dur || 0)}
+            disabled={live}
             onChange={(e) => seek(Number(e.target.value))}
             style={fill(dur ? (progress / dur) * 100 : 0)}
             aria-label="Seek"
           />
-          <span>{fmtTime(dur)}</span>
+          <span>{live ? 'Live' : fmtTime(dur)}</span>
         </div>
       </div>
     </div>
@@ -4497,9 +4690,6 @@ function RightRail() {
       <section className="rail__sec">
         <div className="rail__head">
           <h3>Tags</h3>
-          <button className="dots" aria-label="More">
-            <MoreHorizontal size={16} />
-          </button>
         </div>
         <div className="tags">
           {TAGS.map((t) => (
@@ -4524,9 +4714,6 @@ function RightRail() {
       <section className="rail__sec">
         <div className="rail__head">
           <h3>Played</h3>
-          <button className="link" onClick={() => navigate({ type: 'library' }, 'song')}>
-            See all
-          </button>
         </div>
         <div className="played">
           {recent.length === 0 && <div className="played__empty">Nothing played yet.</div>}
@@ -4714,7 +4901,9 @@ function CenterColumn() {
         </button>
       </div>
       <div className="center__scroll" ref={scrollRef}>
-        <PlayModeContext.Provider value={playMode}>{body}</PlayModeContext.Provider>
+        <PlayModeContext.Provider value={playMode}>
+          <ErrorBoundary resetKey={view}>{body}</ErrorBoundary>
+        </PlayModeContext.Provider>
       </div>
       <Player />
     </section>
@@ -4727,9 +4916,15 @@ function CenterColumn() {
 // or tab). Opened from the sidebar's "Log in / Sign up" buttons; auto-closes the
 // moment a session exists (handled in AuthProvider).
 function AuthModal() {
-  const { authOpen, authMode, closeAuth, loginWithGoogle, googleEnabled } = useAuth()
+  const { authOpen, authMode, authError, closeAuth, loginWithGoogle, googleEnabled } = useAuth()
   const [authErr, setAuthErr] = useState('')
   const [busy, setBusy] = useState(false)
+
+  // This stays mounted while closed, so each opening starts clean.
+  useEffect(() => {
+    setAuthErr('')
+    setBusy(false)
+  }, [authOpen])
 
   // Esc closes the popup.
   useEffect(() => {
@@ -4747,6 +4942,8 @@ function AuthModal() {
     setBusy(true)
     try {
       await loginWithGoogle()
+      // Desktop signs in through the browser and never hears if that was abandoned.
+      if (isDesktop()) setBusy(false)
     } catch (e: any) {
       // e.g. provider not enabled in Supabase, or a network error before redirect.
       setAuthErr(e?.message || 'Sign-in failed. Please try again.')
@@ -4793,7 +4990,11 @@ function AuthModal() {
               </svg>
               {busy ? 'Connecting…' : 'Continue with Google'}
             </button>
-            {authErr && <p className="login__err">{authErr}</p>}
+            {(authErr || authError) && (
+              <p className="login__err" role="alert">
+                {authErr || authError}
+              </p>
+            )}
           </>
         ) : (
           <p className="login__note">
@@ -4811,20 +5012,23 @@ function AuthModal() {
 // Compact bottom mini-player (phones). Tap the artwork/title to open the
 // full-screen Now Playing; play/pause + next stay inline.
 function MobileMiniPlayer() {
-  const { currentTrack, isPlaying, isBuffering, togglePlay, next, progress, duration } = usePlayer()
+  const { currentTrack, userQueue, isPlaying, isBuffering, togglePlay, next, progress, duration } =
+    usePlayer()
   const { setFullscreen } = useUI()
-  if (!currentTrack) return null
-  const dur = duration || currentTrack.duration || 0
+  // Songs can be queued before anything has played; show the one Play will start.
+  const track = currentTrack ?? userQueue[0]
+  if (!track) return null
+  const dur = duration || track.duration || 0
   return (
     <div className="mini">
       <div className="mini__prog">
         <span style={{ width: dur ? `${Math.min(100, (progress / dur) * 100)}%` : '0%' }} />
       </div>
       <button className="mini__open" onClick={() => setFullscreen(true)} aria-label="Open player">
-        <Cover src={currentTrack.artwork} alt={currentTrack.title} className="mini__art" />
+        <Cover src={track.artwork} alt={track.title} className="mini__art" />
         <span className="mini__meta">
-          <b title={currentTrack.title}>{currentTrack.title}</b>
-          <i title={currentTrack.artist}>{currentTrack.artist}</i>
+          <b title={track.title}>{track.title}</b>
+          <i title={track.artist}>{track.artist}</i>
         </span>
       </button>
       <button className="mini__btn" onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
@@ -4935,8 +5139,8 @@ function ListenAlongButton() {
   const { user, openAuth } = useAuth()
 
   const click = () => {
-    if (!user) return openAuth('login')
     if (room) return void leave()
+    if (!user) return openAuth('login')
     void startHosting()
   }
 
@@ -4956,7 +5160,7 @@ function ListenAlongButton() {
 // The live-session strip above the player: who's here, the invite link, and the
 // way out. Hosts get a copyable link; guests get told whose session they're in.
 function ListenBar() {
-  const { room, members, shareUrl, leave, error } = useListen()
+  const { room, members, shareUrl, leave, hostState } = useListen()
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -4989,6 +5193,10 @@ function ListenBar() {
               {listeners} {listeners === 1 ? 'listener' : 'listeners'}
             </b>
           </>
+        ) : hostState?.isPlaying && !hostState.track ? (
+          <>
+            <b>{room.hostName}</b> is playing something that can’t be shared
+          </>
         ) : (
           <>
             Listening along with <b>{room.hostName}</b>
@@ -5005,8 +5213,6 @@ function ListenBar() {
 
       <RoomPanelButton />
 
-      {error && <span className="listenbar__err">{error}</span>}
-
       <button className="listenbar__leave" onClick={() => void leave()}>
         {room.isHost ? 'End session' : 'Leave'}
       </button>
@@ -5019,21 +5225,17 @@ function ListenBar() {
 // sync lives in the desktop player.
 function ListenInvite() {
   const [code, setCode] = useState<string | null>(null)
-  const [preview, setPreview] = useState<RoomPreview | null>(null)
-  const [checked, setChecked] = useState(false)
+  // Kept with its code: a second invite can arrive while the first is still open.
+  const [found, setFound] = useState<{ code: string; preview: RoomPreview | null } | null>(null)
   const { user, openAuth } = useAuth()
-  const { join, busy, error, room } = useListen()
+  const { join, busy } = useListen()
 
   useEffect(() => watchInvites(setCode), [])
 
   useEffect(() => {
     if (!code) return
     let live = true
-    peekRoom(code).then((p) => {
-      if (!live) return
-      setPreview(p)
-      setChecked(true)
-    })
+    peekRoom(code).then((preview) => live && setFound({ code, preview }))
     return () => {
       live = false
     }
@@ -5041,19 +5243,21 @@ function ListenInvite() {
 
   const dismiss = () => {
     setCode(null)
-    setPreview(null)
+    setFound(null)
     clearInviteFromUrl()
   }
-
-  // Joining succeeds -> the room bar takes over, so the popup has no more to say.
-  useEffect(() => {
-    if (room && !room.isHost) dismiss()
-  }, [room])
 
   if (!code) return null
 
   const desktop = isDesktopApp()
+  const checked = found?.code === code
+  const preview = checked ? found.preview : null
   const gone = checked && !preview
+
+  // Joining succeeds -> the room bar takes over, so the popup has no more to say.
+  const joinRoom = async () => {
+    if (await join(code)) dismiss()
+  }
 
   return (
     <div className="authmodal" onClick={dismiss}>
@@ -5089,7 +5293,7 @@ function ListenInvite() {
           <div className="listeninvite__actions">
             {desktop ? (
               user ? (
-                <button className="btn-solid" disabled={busy} onClick={() => void join(code)}>
+                <button className="btn-solid" disabled={busy} onClick={() => void joinRoom()}>
                   {busy ? 'Joining…' : 'Join session'}
                 </button>
               ) : (
@@ -5112,7 +5316,6 @@ function ListenInvite() {
                 </p>
               </>
             )}
-            {error && <p className="login__err">{error}</p>}
           </div>
         )}
       </div>
@@ -5132,15 +5335,24 @@ function UpdateNotice() {
   useEffect(() => watchUpdates(setStatus), [])
   useEffect(() => setDismissed(false), [status.version])
 
-  if (status.state !== 'ready' || dismissed) return null
+  if ((status.state !== 'ready' && status.state !== 'manual') || dismissed) return null
   return (
     <div className="toast toast--update">
-      <span>
-        Version {status.version} is ready — it installs when you close Synapz.
-      </span>
-      <button className="toast__cta" onClick={restartToUpdate}>
-        Restart now
-      </button>
+      {status.state === 'manual' ? (
+        <>
+          <span>Version {status.version} is out.</span>
+          <button className="toast__cta" onClick={() => window.open(RELEASES_URL)}>
+            Download
+          </button>
+        </>
+      ) : (
+        <>
+          <span>Version {status.version} is ready — it installs when you close Synapz.</span>
+          <button className="toast__cta" onClick={restartToUpdate}>
+            Restart now
+          </button>
+        </>
+      )}
       <button className="toast__x" onClick={() => setDismissed(true)} aria-label="Dismiss">
         <X size={15} />
       </button>
@@ -5152,8 +5364,17 @@ function UpdateNotice() {
 
 function Shell() {
   const { error } = usePlayer()
+  const { error: listenError, clearError } = useListen()
   const { view } = useNav()
   const isHome = view.type === 'home'
+
+  // Unlike the player's errors, this one stays set until it is cleared.
+  useEffect(() => {
+    if (!listenError) return
+    const id = setTimeout(clearError, 4500)
+    return () => clearTimeout(id)
+  }, [listenError, clearError])
+
   return (
     <div className="wallpaper">
       <VibeBackground />
@@ -5167,8 +5388,9 @@ function Shell() {
         <MobileNav />
         <QueuePanel />
         <NowPlaying />
-        <AuthModal />
         <ListenInvite />
+        {/* After the invite, whose "Sign in to join" opens it on top. */}
+        <AuthModal />
         <TrackLinkHandler />
         <RoomPanel />
         <ReactionOverlay />
@@ -5176,7 +5398,11 @@ function Shell() {
         <ActivityBeacon />
         <DesktopPrefsSync />
       </div>
-      {error && <div className="toast">{error}</div>}
+      {(listenError || error) && (
+        <div className="toast" role="alert">
+          {listenError || error}
+        </div>
+      )}
       <UpdateNotice />
     </div>
   )

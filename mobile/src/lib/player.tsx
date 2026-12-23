@@ -19,7 +19,9 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { Alert } from 'react-native'
 import type { Track } from '@core/types'
+import { insertNext } from './queue'
 
 export interface PlaybackEngine {
   load(track: Track): Promise<void>
@@ -39,6 +41,8 @@ export interface PlayerState {
   positionSec: number
   /** True while a YouTube track is loaded: the UI must keep the video on screen. */
   needsVideo: boolean
+  /** A Listen Along host picks the songs: the queue doesn't move by itself. */
+  following: boolean
 }
 
 interface PlayerApi extends PlayerState {
@@ -49,6 +53,11 @@ interface PlayerApi extends PlayerState {
   seek: (sec: number) => void
   setPosition: (sec: number) => void
   setPlaying: (v: boolean) => void
+  setFollowing: (on: boolean) => void
+  /** From an engine: the track is over. Plays the next one, or stops after the last. */
+  ended: () => void
+  /** From an engine: the track can't be played. Skips it, or says so at the end. */
+  failed: () => void
   /** Slot a track in directly after the current one without disturbing the rest. */
   playNext: (track: Track) => void
   /** Jump to a queue position — what the queue screen's rows do. */
@@ -59,6 +68,9 @@ interface PlayerApi extends PlayerState {
    */
   registerEngine: (kind: 'audio' | 'embed', engine: PlaybackEngine | null) => void
 }
+
+/** Give up after this many songs in a row that won't play: it isn't the songs. */
+const MAX_FAILURES = 3
 
 const Ctx = createContext<PlayerApi | null>(null)
 
@@ -74,11 +86,16 @@ export function isEmbedTrack(t: Track | null): boolean {
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const [track, setTrack] = useState<Track | null>(null)
-  const [queue, setQueue] = useState<Track[]>([])
-  const [index, setIndex] = useState(-1)
-  const [isPlaying, setPlaying] = useState(false)
-  const [positionSec, setPosition] = useState(0)
+  // The current track is whatever sits at `index`. Never looked up by id: a
+  // queue can hold the same song twice, and that always finds the first one.
+  const [{ queue, index }, setList] = useState<{ queue: Track[]; index: number }>({
+    queue: [],
+    index: -1,
+  })
+  const track = queue[index] ?? null
+  const [isPlaying, setPlayingState] = useState(false)
+  const [positionSec, setPositionState] = useState(0)
+  const [following, setFollowing] = useState(false)
 
   // Engines are registered by their host components (the RNTP service and the
   // embed screen). Held in a ref so swapping one never re-renders the tree.
@@ -86,11 +103,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const activeRef = useRef<PlaybackEngine | null>(null)
 
   // Mirrors of the latest state for callers that live outside React's render
-  // cycle: the lockscreen service, and engines registering mid-flight.
-  const trackRef = useRef<Track | null>(null)
-  trackRef.current = track
+  // cycle: engine events, timers, and engines registering mid-flight.
+  const listRef = useRef({ queue, index })
   const playingRef = useRef(false)
-  playingRef.current = isPlaying
+  /** The current track failed to load, so play() alone won't bring it back. */
+  const broken = useRef(false)
+  const failures = useRef(0)
+
+  const place = useCallback((queue: Track[], index: number) => {
+    listRef.current = { queue, index }
+    setList(listRef.current)
+  }, [])
+
+  const setPlaying = useCallback((on: boolean) => {
+    playingRef.current = on
+    setPlayingState(on)
+  }, [])
+
+  const setPosition = useCallback((sec: number) => {
+    if (sec > 0) failures.current = 0
+    setPositionState(sec)
+  }, [])
 
   const engineFor = useCallback((t: Track): PlaybackEngine | undefined => {
     return isEmbedTrack(t) ? engines.current.embed : engines.current.audio
@@ -105,59 +138,86 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // each other on a source change.
       if (prevEngine && prevEngine !== nextEngine) void prevEngine.stop()
       activeRef.current = nextEngine ?? null
+      broken.current = false
       setPosition(0)
-      if (!nextEngine) {
-        // Engine not mounted yet (embed screen still opening). The track is set,
-        // so the host will pick it up when it registers.
-        setPlaying(true)
-        return
-      }
-      void nextEngine.load(t).then(() => nextEngine.play())
       setPlaying(true)
+      // Engine not mounted yet (embed screen still opening). The track is set,
+      // so the host will pick it up when it registers.
+      if (!nextEngine) return
+      void nextEngine.load(t).then(() => {
+        if (playingRef.current) return nextEngine.play()
+      })
     },
-    [engineFor],
+    [engineFor, setPosition, setPlaying],
+  )
+
+  /** Play the queue from a position. */
+  const jumpTo = useCallback(
+    (i: number) => {
+      const { queue } = listRef.current
+      if (!queue[i]) return
+      place(queue, i)
+      start(queue[i])
+    },
+    [place, start],
   )
 
   const playTrack = useCallback(
     (t: Track, q?: Track[]) => {
-      const list = q && q.length ? q : [t]
-      const i = Math.max(0, list.findIndex((x) => x.id === t.id))
-      setQueue(list)
-      setIndex(i)
-      setTrack(t)
+      let list = q && q.length ? q : [t]
+      // The very row that was tapped, before any other copy of the same song.
+      let i = list.indexOf(t)
+      if (i < 0) i = list.findIndex((x) => x.id === t.id)
+      if (i < 0) [list, i] = [[t], 0]
+      place(list, i)
       start(t)
     },
-    [start],
+    [place, start],
   )
 
   const step = useCallback(
     (delta: number) => {
-      setIndex((cur) => {
-        if (!queue.length) return cur
-        const nextIdx = (cur + delta + queue.length) % queue.length
-        const t = queue[nextIdx]
-        if (t) {
-          setTrack(t)
-          start(t)
-        }
-        return nextIdx
-      })
+      const { queue, index } = listRef.current
+      if (queue.length) jumpTo((index + delta + queue.length) % queue.length)
     },
-    [queue, start],
+    [jumpTo],
   )
 
   const toggle = useCallback(() => {
+    const { queue, index } = listRef.current
+    if (!queue[index]) return
+    if (!playingRef.current && broken.current) return start(queue[index])
     const e = activeRef.current
-    setPlaying((p) => {
-      if (e) void (p ? e.pause() : e.play())
-      return !p
-    })
-  }, [])
+    if (e) void (playingRef.current ? e.pause() : e.play())
+    setPlaying(!playingRef.current)
+  }, [start, setPlaying])
 
-  const seek = useCallback((sec: number) => {
-    setPosition(sec)
-    void activeRef.current?.seek(sec)
-  }, [])
+  const seek = useCallback(
+    (sec: number) => {
+      setPosition(sec)
+      void activeRef.current?.seek(sec)
+    },
+    [setPosition],
+  )
+
+  const ended = useCallback(() => {
+    const { queue, index } = listRef.current
+    if (!following && index + 1 < queue.length) jumpTo(index + 1)
+    else setPlaying(false)
+  }, [following, jumpTo, setPlaying])
+
+  const failed = useCallback(() => {
+    // While following, the host moves on by itself and the next song is theirs.
+    if (following || broken.current) return
+    broken.current = true
+    // Paused before it finished loading: don't start the next one over that.
+    if (!playingRef.current) return
+    const { queue, index } = listRef.current
+    if (++failures.current < MAX_FAILURES && index + 1 < queue.length) return jumpTo(index + 1)
+    failures.current = 0
+    setPlaying(false)
+    Alert.alert("Couldn't play this song", 'Check your connection, or try another one.')
+  }, [following, jumpTo, setPlaying])
 
   const registerEngine = useCallback(
     (kind: 'audio' | 'embed', engine: PlaybackEngine | null) => {
@@ -166,9 +226,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // An engine that mounts after its track was selected has to pick it up —
       // otherwise opening the player screen on a YouTube track leaves it loaded
       // but silent, because start() ran before the embed existed.
-      if (engine && trackRef.current && engineFor(trackRef.current) === engine) {
+      const { queue, index } = listRef.current
+      if (engine && queue[index] && engineFor(queue[index]) === engine) {
         if (activeRef.current !== engine) activeRef.current = engine
-        void engine.load(trackRef.current).then(() => {
+        void engine.load(queue[index]).then(() => {
           if (playingRef.current) return engine.play()
         })
       }
@@ -181,40 +242,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playNext = useCallback(
     (t: Track) => {
-      setQueue((cur) => {
-        if (!cur.length) return [t]
-        // Drop any existing copy FIRST, then insert — otherwise queueing a track
-        // that is already further down leaves it in twice, and `index` would be
-        // measured against the wrong list.
-        const without = cur.filter((x) => x.id !== t.id)
-        const at = without.findIndex((x) => x.id === trackRef.current?.id)
-        const insertAt = at < 0 ? without.length : at + 1
-        return [...without.slice(0, insertAt), t, ...without.slice(insertAt)]
-      })
+      const { queue, index } = listRef.current
+      const cur = queue[index]
+      // Nothing to come after: start it, or it would sit in a queue nobody sees.
+      if (!cur) return playTrack(t)
+      if (cur.id === t.id) return
+      const list = insertNext(queue, index, t)
+      place(list.queue, list.index)
     },
-    [],
+    [place, playTrack],
   )
-
-  // Removing a track above the cursor shifts everything down, so `index` has to
-  // be re-derived from the current track rather than left pointing at a slot
-  // that now holds a different song.
-  useEffect(() => {
-    if (!track) return
-    const at = queue.findIndex((t) => t.id === track.id)
-    if (at >= 0 && at !== index) setIndex(at)
-  }, [queue, track, index])
-
-  const jumpTo = useCallback(
-    (i: number) => {
-      const t = queue[i]
-      if (!t) return
-      setIndex(i)
-      setTrack(t)
-      start(t)
-    },
-    [queue, start],
-  )
-
 
   const value = useMemo<PlayerApi>(
     () => ({
@@ -224,6 +261,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       isPlaying,
       positionSec,
       needsVideo: isEmbedTrack(track),
+      following,
       playTrack,
       toggle,
       next,
@@ -231,13 +269,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       seek,
       setPosition,
       setPlaying,
+      setFollowing,
+      ended,
+      failed,
       playNext,
       jumpTo,
       registerEngine,
     }),
     [
-      track, queue, index, isPlaying, positionSec,
-      playTrack, toggle, next, prev, seek, playNext, jumpTo, registerEngine,
+      track, queue, index, isPlaying, positionSec, following,
+      playTrack, toggle, next, prev, seek, setPosition, setPlaying, ended, failed,
+      playNext, jumpTo, registerEngine,
     ],
   )
 

@@ -17,11 +17,10 @@ const BOOTSTRAP = 'https://api.audius.co'
 
 // Used if the bootstrap endpoint is unreachable.
 const FALLBACK_HOSTS = [
+  'https://api.audius.co',
   'https://discoveryprovider.audius.co',
   'https://discoveryprovider2.audius.co',
   'https://discoveryprovider3.audius.co',
-  'https://audius-discovery-1.cultur3stake.com',
-  'https://audius-metadata-1.figment.io',
 ]
 
 // The pool of discovery nodes we'll try, in order. Starts with the fallbacks and
@@ -31,6 +30,8 @@ const FALLBACK_HOSTS = [
 let hosts: string[] = [...FALLBACK_HOSTS]
 let currentHost = FALLBACK_HOSTS[0]
 let bootstrapPromise: Promise<void> | null = null
+let bootstrapRetryAt = 0
+const BOOTSTRAP_RETRY_MS = 60_000
 
 function shuffle<T>(arr: T[]): T[] {
   const a = arr.slice()
@@ -46,6 +47,7 @@ function shuffle<T>(arr: T[]): T[] {
 // backstop. Never throws — on failure we keep the fallback list.
 async function ensureHosts(): Promise<void> {
   if (!bootstrapPromise) {
+    if (Date.now() < bootstrapRetryAt) return
     bootstrapPromise = (async () => {
       try {
         const res = await fetch(BOOTSTRAP, { signal: AbortSignal.timeout(6000) })
@@ -57,12 +59,13 @@ async function ensureHosts(): Promise<void> {
           currentHost = merged[0]
         }
       } catch {
-        hosts = [...FALLBACK_HOSTS]
-        currentHost = FALLBACK_HOSTS[0]
         // Allow a later call to retry the bootstrap — otherwise a single early
         // failure (offline at launch, transient DNS) pins us to the fallback
-        // hosts for the whole session even after connectivity returns.
+        // hosts for the whole session even after connectivity returns. Not on
+        // every call though: each attempt can take the full timeout. The host
+        // that last worked stays pinned.
         bootstrapPromise = null
+        bootstrapRetryAt = Date.now() + BOOTSTRAP_RETRY_MS
       }
     })()
   }
@@ -72,6 +75,17 @@ async function ensureHosts(): Promise<void> {
 /** Build a streamable URL for a track id (safe to call before host resolves). */
 export function streamUrl(id: string): string {
   return `${currentHost}/v1/tracks/${id}/stream?app_name=${APP_NAME}`
+}
+
+/**
+ * The URL to hand an <audio> element for this track, resolved at play time.
+ *
+ * A saved Audius track carries the address of whichever node was in use when it
+ * was saved, and nodes shut down. Only the id is durable, so the address is
+ * rebuilt on the node known to work now. Stations and local files keep theirs.
+ */
+export function playUrl(t: Track): string {
+  return t.source === 'audius' && !t.id.startsWith('radio:') ? streamUrl(t.id) : t.streamUrl
 }
 
 async function fetchJson(
@@ -129,7 +143,7 @@ function mapTrack(t: any): Track {
     mood: t.mood || undefined,
     playCount: t.play_count ?? 0,
     favoriteCount: t.favorite_count ?? 0,
-    streamUrl: `${currentHost}/v1/tracks/${t.id}/stream?app_name=${APP_NAME}`,
+    streamUrl: streamUrl(String(t.id)),
   }
 }
 
@@ -148,26 +162,26 @@ function mapPlaylist(p: any): Playlist {
   }
 }
 
-function isPlayable(t: Track): boolean {
-  // Some tracks are gated / premium (stream not free). Keep things simple and
-  // just require a positive duration; the stream endpoint handles the rest.
-  return t.duration > 0
-}
+// Gated (premium) tracks are listed like any other, but their stream is a 403.
+const isPlayable = (raw: any): boolean =>
+  Number(raw?.duration) > 0 && raw.access?.stream !== false && !raw.is_stream_gated
+
+const mapTracks = (json: any): Track[] => (json.data ?? []).filter(isPlayable).map(mapTrack)
 
 export async function fetchTrending(genre?: string, time = 'week'): Promise<Track[]> {
   const json = await api('/v1/tracks/trending', { genre, time })
-  return (json.data ?? []).map(mapTrack).filter(isPlayable)
+  return mapTracks(json)
 }
 
 export async function fetchUnderground(): Promise<Track[]> {
   const json = await api('/v1/tracks/trending/underground')
-  return (json.data ?? []).map(mapTrack).filter(isPlayable)
+  return mapTracks(json)
 }
 
 export async function searchTracks(query: string): Promise<Track[]> {
   if (!query.trim()) return []
   const json = await api('/v1/tracks/search', { query })
-  return (json.data ?? []).map(mapTrack).filter(isPlayable)
+  return mapTracks(json)
 }
 
 export async function fetchTrendingPlaylists(time = 'week'): Promise<Playlist[]> {
@@ -189,13 +203,13 @@ export async function fetchPlaylist(id: string): Promise<Playlist | null> {
 
 export async function fetchPlaylistTracks(id: string): Promise<Track[]> {
   const json = await api(`/v1/playlists/${id}/tracks`)
-  return (json.data ?? []).map(mapTrack).filter(isPlayable)
+  return mapTracks(json)
 }
 
 export async function fetchTrack(id: string): Promise<Track | null> {
   const json = await api(`/v1/tracks/${id}`)
   const t = Array.isArray(json.data) ? json.data[0] : json.data
-  return t ? mapTrack(t) : null
+  return t && isPlayable(t) ? mapTrack(t) : null
 }
 
 /** Warm the host selection up-front so the first stream URL is correct. */

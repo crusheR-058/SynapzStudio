@@ -1,6 +1,7 @@
 -- Friends + listening activity (the Friends tab).
 --
--- Run this once in the Supabase SQL editor, after schema.sql. Safe to re-run.
+-- Run this in the Supabase SQL editor, after schema.sql. Safe to re-run, and to
+-- be re-run whenever this file changes.
 --
 -- Until this has been run the Friends tab says it is unavailable; nothing else
 -- in the app depends on it.
@@ -45,9 +46,16 @@ create policy follows_update_own on public.follows
   for update using (follower_id = auth.uid())
   with check (follower_id = auth.uid());
 
+-- Either end can end it: undo your own add, or turn down someone who added you.
 drop policy if exists follows_delete_own on public.follows;
 create policy follows_delete_own on public.follows
-  for delete using (follower_id = auth.uid());
+  for delete using (follower_id = auth.uid() or followee_id = auth.uid());
+
+-- The names are free text from another person. `not valid` holds new rows to the
+-- limit without failing on what is already there.
+alter table public.follows drop constraint if exists follows_name_length;
+alter table public.follows add constraint follows_name_length
+  check (length(follower_name) <= 60 and length(followee_name) <= 60) not valid;
 
 create index if not exists follows_followee on public.follows (followee_id);
 

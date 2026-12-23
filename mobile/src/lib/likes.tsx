@@ -1,30 +1,26 @@
 // Liked songs — local first, cloud when signed in.
 //
 // Local-first matters here: liking works before you ever sign in, and keeps
-// working with no connection. AsyncStorage is the source of truth for the UI so
-// the heart fills instantly; the cloud call is fire-and-forget behind it.
-//
-// On sign-in, local likes are pushed up (cloudImportLikes de-duplicates
-// server-side) and then the merged set comes back down. Without that push,
-// everything liked before signing in would silently vanish the moment the cloud
-// list replaced the local one.
+// working with no connection. The store in core/likes.ts does the work: a like
+// shows at once and is sent behind the scenes, waiting for the connection when
+// there is none. This file only gives it a place to live, in AsyncStorage.
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
-  useRef,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Track } from '@core/types'
-import { cloudAddLike, cloudFetchLikes, cloudImportLikes, cloudRemoveLike } from '@core/cloud'
+import { createLikes } from '@core/likes'
 import { useAuth } from './auth'
+import { resyncWhenBack } from './resync'
 
 const KEY = 'synapz.likes.v1'
+const META = 'synapz.likes.meta'
 
 interface LikesApi {
   likes: Track[]
@@ -40,66 +36,47 @@ export function useLikes(): LikesApi {
   return v
 }
 
+// Android can't read back a list past about 2 MB. What is stored then stays as it
+// is, rather than being replaced by a list that never loaded.
+let unreadable = false
+
+const store = createLikes(({ tracks, owner, pending }) => {
+  if (unreadable) return
+  void AsyncStorage.multiSet([
+    [KEY, JSON.stringify(tracks)],
+    [META, JSON.stringify({ owner, pending })],
+  ]).catch(() => {})
+})
+
+// Everything waits for this. A change made before the saved list is in would be
+// written over it.
+const ready = AsyncStorage.multiGet([KEY, META])
+  .catch((err) => {
+    unreadable = true
+    throw err
+  })
+  .then(([list, meta]) =>
+    store.hydrate(JSON.parse(list[1] || 'null'), JSON.parse(meta[1] || 'null')),
+  )
+  .catch(() => {})
+
+const toggle = (track: Track) => void ready.then(() => store.toggle(track))
+
 export function LikesProvider({ children }: { children: ReactNode }) {
-  const [likes, setLikes] = useState<Track[]>([])
-  const { user } = useAuth()
+  const { user, signedOut } = useAuth()
+  const likes = useSyncExternalStore(store.subscribe, store.get)
   const ids = useMemo(() => new Set(likes.map((t) => t.id)), [likes])
 
-  // Guards the first write: without it the initial empty state is persisted
-  // over real likes before the load has finished.
-  const hydrated = useRef(false)
+  useEffect(() => resyncWhenBack(store), [])
 
+  const userId = user?.id ?? null
   useEffect(() => {
-    void AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        if (raw) setLikes(JSON.parse(raw) as Track[])
-      })
-      .catch(() => {})
-      .finally(() => {
-        hydrated.current = true
-      })
-  }, [])
-
-  useEffect(() => {
-    if (!hydrated.current) return
-    void AsyncStorage.setItem(KEY, JSON.stringify(likes)).catch(() => {})
-  }, [likes])
-
-  // Merge on sign-in: push local up first, then take the server's view.
-  const syncedFor = useRef<string | null>(null)
-  useEffect(() => {
-    if (!user || syncedFor.current === user.id || !hydrated.current) return
-    syncedFor.current = user.id
-    void (async () => {
-      try {
-        if (likes.length) await cloudImportLikes(likes)
-        setLikes(await cloudFetchLikes())
-      } catch {
-        // Offline or RLS refused — local likes stay intact and this retries on
-        // the next sign-in.
-      }
-    })()
-  }, [user, likes])
-
-  const toggle = useCallback(
-    (track: Track) => {
-      setLikes((cur) => {
-        const has = cur.some((t) => t.id === track.id)
-        if (has) {
-          void cloudRemoveLike(track.id).catch(() => {})
-          return cur.filter((t) => t.id !== track.id)
-        }
-        void cloudAddLike(track).catch(() => {})
-        // Newest first, matching what the cloud list returns.
-        return [track, ...cur]
-      })
-    },
-    [],
-  )
+    if (userId || signedOut) void ready.then(() => store.setUser(userId))
+  }, [userId, signedOut])
 
   const value = useMemo<LikesApi>(
     () => ({ likes, isLiked: (id: string) => ids.has(id), toggle }),
-    [likes, ids, toggle],
+    [likes, ids],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

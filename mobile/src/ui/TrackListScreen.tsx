@@ -7,10 +7,10 @@ import type { ReactNode } from 'react'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
 import { LinearGradient } from 'expo-linear-gradient'
-import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronLeft, Play, Shuffle } from 'lucide-react-native'
 import type { Track } from '@core/types'
+import { goBack } from '../lib/nav'
 import { usePlayer } from '../lib/player'
 import { TrackRow } from './TrackRow'
 import { Txt } from './Txt'
@@ -38,7 +38,6 @@ export function TrackListScreen({
   onTrackMore?: (track: Track) => void
 }) {
   const insets = useSafeAreaInsets()
-  const router = useRouter()
   const { playTrack, track: current } = usePlayer()
   const cover = artworkUrl || tracks?.find((t) => t.artwork)?.artwork
 
@@ -47,7 +46,7 @@ export function TrackListScreen({
       <FlatList
         data={tracks ?? []}
         keyExtractor={(t, i) => `${t.id}:${i}`}
-        contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + space.xxl }}
+        contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + insets.bottom + space.xxl }}
         initialNumToRender={14}
         windowSize={9}
         removeClippedSubviews
@@ -86,31 +85,35 @@ export function TrackListScreen({
               </View>
             </View>
 
-            {!!tracks?.length && (
+            {(!!tracks?.length || !!headerRight) && (
               <View style={styles.actions}>
-                <Pressable
-                  style={styles.play}
-                  onPress={() => playTrack(tracks[0], tracks)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Play ${title}`}
-                >
-                  <Play size={17} color={color.accentFg} fill={color.accentFg} />
-                  <Txt variant="label" style={{ color: color.accentFg }}>
-                    Play
-                  </Txt>
-                </Pressable>
-                <Pressable
-                  style={styles.shuffle}
-                  onPress={() => {
-                    const s = shuffle(tracks)
-                    playTrack(s[0], s)
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Shuffle ${title}`}
-                >
-                  <Shuffle size={17} color={color.text} />
-                  <Txt variant="label">Shuffle</Txt>
-                </Pressable>
+                {!!tracks?.length && (
+                  <>
+                    <Pressable
+                      style={styles.play}
+                      onPress={() => playTrack(tracks[0], tracks)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Play ${title}`}
+                    >
+                      <Play size={17} color={color.accentFg} fill={color.accentFg} />
+                      <Txt variant="label" style={{ color: color.accentFg }}>
+                        Play
+                      </Txt>
+                    </Pressable>
+                    <Pressable
+                      style={styles.shuffle}
+                      onPress={() => {
+                        const s = shuffle(tracks)
+                        playTrack(s[0], s)
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Shuffle ${title}`}
+                    >
+                      <Shuffle size={17} color={color.text} />
+                      <Txt variant="label">Shuffle</Txt>
+                    </Pressable>
+                  </>
+                )}
                 {headerRight}
               </View>
             )}
@@ -139,7 +142,7 @@ export function TrackListScreen({
       />
 
       <Pressable
-        onPress={() => router.back()}
+        onPress={goBack}
         style={[styles.back, { top: insets.top + space.sm }]}
         hitSlop={12}
         accessibilityRole="button"

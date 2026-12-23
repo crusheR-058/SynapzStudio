@@ -22,7 +22,9 @@ const SHORTCUTS = {
   'Control+Alt+Up': 'volup',
   'Control+Alt+Down': 'voldown',
 }
-const MINI_SHORTCUT = 'Control+Alt+M'
+// With Shift, because Windows reports AltGr as Ctrl+Alt and AltGr+M types µ on
+// some keyboards.
+const MINI_SHORTCUT = 'Control+Alt+Shift+M'
 
 let tray = null
 let hooks = null // { getWindow, showWindow, toggleMini }
@@ -40,7 +42,11 @@ function menu() {
     ? `${state.title}${state.artist ? ` — ${state.artist}` : ''}`
     : 'Nothing playing'
   return Menu.buildFromTemplate([
-    { label: now.length > 60 ? `${now.slice(0, 59)}…` : now, enabled: false },
+    {
+      // A single & marks a keyboard shortcut in a menu label and is not shown.
+      label: (now.length > 60 ? `${now.slice(0, 59)}…` : now).replaceAll('&', '&&'),
+      enabled: false,
+    },
     { type: 'separator' },
     {
       label: state.isPlaying ? 'Pause' : 'Play',

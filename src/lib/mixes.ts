@@ -7,13 +7,15 @@
 // topped up with (`fill`), and the Mix view runs that only when the mix is
 // actually opened.
 //
-// Mixes are stable for a day: the shuffle is seeded with the date, so "Daily Mix
-// 1" is the same list every time you open it today and a new one tomorrow.
+// Mixes are stable for a day: they are built from the plays up to last midnight
+// and shuffled by the date, so "Daily Mix 1" is the same list every time you
+// open it today and a new one tomorrow.
 
 import type { Track } from './types'
 import type { PlayEvent } from './cloud'
 import { BOLLYWOOD_TRACKS } from './bollywood'
 import { HOLLYWOOD_TRACKS } from './hollywood'
+import { artistNames } from './songmatch'
 
 export interface Mix {
   id: string
@@ -29,29 +31,28 @@ export interface Mix {
 const MIX_SIZE = 40
 const DAY = 86_400_000
 
-// Small, fast, deterministic PRNG (mulberry32) — enough for a daily shuffle.
-function rng(seed: string): () => number {
+// Small, fast, deterministic hash (one step of mulberry32) — enough for a daily shuffle.
+function hash(seed: string): number {
   let h = 1779033703 ^ seed.length
   for (let i = 0; i < seed.length; i++) {
     h = Math.imul(h ^ seed.charCodeAt(i), 3432918353)
     h = (h << 13) | (h >>> 19)
   }
-  let a = h >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+  const a = (h + 0x6d2b79f5) | 0
+  let t = Math.imul(a ^ (a >>> 15), 1 | a)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return (t ^ (t >>> 14)) >>> 0
 }
 
-function shuffle<T>(arr: T[], rand: () => number): T[] {
-  const a = arr.slice()
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1))
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
+/**
+ * Shuffle by a number each song gets from the seed and its own id. A song
+ * joining or leaving the list then doesn't move the others.
+ */
+function shuffle(tracks: Track[], seed: string): Track[] {
+  return tracks
+    .map((t) => ({ t, n: hash(`${seed}:${t.id}`) }))
+    .sort((a, b) => a.n - b.n)
+    .map((x) => x.t)
 }
 
 function unique(tracks: Track[]): Track[] {
@@ -59,39 +60,42 @@ function unique(tracks: Track[]): Track[] {
   return tracks.filter((t) => t?.id && !seen.has(t.id) && seen.add(t.id))
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
-
 const artOf = (tracks: Track[]) =>
   unique(tracks)
     .map((t) => t.artwork)
     .filter(Boolean)
     .slice(0, 4)
 
-const norm = (s: string) => s.toLowerCase().trim()
+const catalogNames = new Map<string, string[]>()
+const namesIn = (credit: string) => {
+  let names = catalogNames.get(credit)
+  if (!names) catalogNames.set(credit, (names = artistNames(credit)))
+  return names
+}
 
 /**
- * Catalog tracks crediting this artist. Substring both ways, because credits
+ * Catalog tracks crediting this artist. Compared name by name, because credits
  * are messy: the catalog says "Arijit Singh, Shreya Ghoshal" where history says
- * "Arijit Singh", and a YouTube channel name is often longer than the artist.
+ * "Arijit Singh". Never by part of a name: "Alessia Cara" contains "Sia".
  */
-function catalogBy(artist: string): Track[] {
-  const a = norm(artist)
-  if (a.length < 3) return []
-  const hit = (t: Track) => {
-    const b = norm(t.artist)
-    return b.includes(a) || (b.length >= 3 && a.includes(b))
-  }
+export function catalogBy(artist: string): Track[] {
+  const names = artistNames(artist)
+  const hit = (t: Track) => namesIn(t.artist).some((n) => names.includes(n))
   return [...BOLLYWOOD_TRACKS.filter(hit), ...HOLLYWOOD_TRACKS.filter(hit)]
 }
 
-export function buildMixes(events: PlayEvent[], liked: Track[]): Mix[] {
-  const now = Date.now()
-  const day = today()
+// Local files only mean something on the machine they live on, and their
+// "artist" is a guess from the filename — keep them out of generated mixes.
+// Live stations never end, so nothing after one would ever play.
+const mixable = (t: Track) => !!t?.id && t.source !== 'local' && !t.id.startsWith('radio:')
+
+export function buildMixes(events: PlayEvent[], liked: Track[], now = new Date()): Mix[] {
+  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()]
+  const day = `${y}-${m + 1}-${d}`
+  const midnight = new Date(y, m, d).getTime()
   const mixes: Mix[] = []
 
-  // Local files only mean something on the machine they live on, and their
-  // "artist" is a guess from the filename — keep them out of generated mixes.
-  const plays = events.filter((e) => e.track?.id && e.track.source !== 'local')
+  const plays = events.filter((e) => mixable(e.track) && e.at < midnight)
 
   const count = new Map<string, number>()
   const lastAt = new Map<string, number>()
@@ -122,10 +126,10 @@ export function buildMixes(events: PlayEvent[], liked: Track[]): Mix[] {
   for (let i = 0; i < topArtists.length; i += 2) {
     const pair = topArtists.slice(i, i + 2)
     const n = i / 2 + 1
-    const rand = rng(`${day}:daily:${n}`)
     const own = unique(pair.flatMap((a) => artistTracks.get(a) || []))
     const more = unique(pair.flatMap(catalogBy)).filter((t) => !own.some((o) => o.id === t.id))
-    const tracks = shuffle([...own, ...shuffle(more, rand).slice(0, MIX_SIZE)], rand).slice(0, MIX_SIZE)
+    const some = shuffle(more, `${day}:more:${n}`).slice(0, MIX_SIZE)
+    const tracks = shuffle([...own, ...some], `${day}:daily:${n}`).slice(0, MIX_SIZE)
     if (tracks.length < 4) continue
     mixes.push({
       id: `daily-${n}`,
@@ -140,7 +144,8 @@ export function buildMixes(events: PlayEvent[], liked: Track[]): Mix[] {
   // On Repeat: what has been played most over the last month.
   const recentCount = new Map<string, number>()
   for (const e of plays) {
-    if (now - e.at <= 30 * DAY) recentCount.set(e.track.id, (recentCount.get(e.track.id) || 0) + 1)
+    if (midnight - e.at <= 30 * DAY)
+      recentCount.set(e.track.id, (recentCount.get(e.track.id) || 0) + 1)
   }
   const onRepeat = [...recentCount.entries()]
     .filter(([, n]) => n >= 2)
@@ -158,13 +163,17 @@ export function buildMixes(events: PlayEvent[], liked: Track[]): Mix[] {
   }
 
   // Rediscover: songs you liked or kept returning to, then left alone.
-  const stale = (t: Track) => now - (lastAt.get(t.id) || 0) > 21 * DAY
+  const stale = (t: Track) => midnight - (lastAt.get(t.id) || 0) > 21 * DAY
+  // Likes are newest first, so those at the front that were first played today
+  // were also liked today.
+  const playedToday = new Set(events.filter((e) => e.at >= midnight).map((e) => e.track?.id))
+  const older = liked.findIndex((t) => played.has(t.id) || !playedToday.has(t.id))
   const forgotten = unique([
-    ...liked.filter((t) => t.source !== 'local' && stale(t)),
+    ...(older < 0 ? [] : liked.slice(older)).filter((t) => mixable(t) && stale(t)),
     ...[...byId.values()].filter((t) => (count.get(t.id) || 0) >= 2 && stale(t)),
   ])
   if (forgotten.length >= 6) {
-    const tracks = shuffle(forgotten, rng(`${day}:rediscover`)).slice(0, MIX_SIZE)
+    const tracks = shuffle(forgotten, `${day}:rediscover`).slice(0, MIX_SIZE)
     mixes.push({
       id: 'rediscover',
       name: 'Rediscover',
@@ -181,11 +190,11 @@ export function buildMixes(events: PlayEvent[], liked: Track[]): Mix[] {
   const leanHindi =
     plays.filter((e) => hindiIds.has(e.track.id)).length >=
     plays.filter((e) => englishIds.has(e.track.id)).length
-  const rand = rng(`${day}:discover`)
-  const fresh = (list: Track[]) => shuffle(list.filter((t) => !played.has(t.id)), rand)
+  const fresh = (list: Track[]) =>
+    shuffle(list.filter((t) => !played.has(t.id)), `${day}:fresh`)
   const major = fresh(leanHindi ? BOLLYWOOD_TRACKS : HOLLYWOOD_TRACKS).slice(0, 28)
   const minor = fresh(leanHindi ? HOLLYWOOD_TRACKS : BOLLYWOOD_TRACKS).slice(0, 12)
-  const discover = shuffle(unique([...major, ...minor]), rand)
+  const discover = shuffle(unique([...major, ...minor]), `${day}:discover`)
   if (discover.length >= 6) {
     mixes.push({
       id: 'discover',

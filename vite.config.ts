@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-const API = 'http://localhost:8787'
+// Not "localhost": the backend listens on 127.0.0.1 only.
+const API = 'http://127.0.0.1:8787'
 
 // https://vite.dev/config/
 export default defineConfig({

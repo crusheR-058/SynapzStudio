@@ -21,15 +21,15 @@ export default function PlayLinkScreen() {
   const { playTrack } = usePlayer()
   const [failed, setFailed] = useState(false)
 
-  // playTrack changes identity whenever the queue does, and this must run once —
-  // a second run would restart the track from zero.
+  // playTrack changes identity whenever the queue does, and this must run once
+  // per link — a second run would restart the track from zero.
   const playRef = useRef(playTrack)
   playRef.current = playTrack
-  const handled = useRef(false)
 
   useEffect(() => {
-    if (handled.current) return
-    handled.current = true
+    // False once they have left this screen or opened another link on it.
+    let live = true
+    setFailed(false)
 
     // Rebuilt into the shape parseTrackRef expects, so the link format lives in
     // exactly one place and stays identical to the web app's.
@@ -49,16 +49,21 @@ export default function PlayLinkScreen() {
 
     void resolveTrackRef(ref)
       .then((track) => {
+        if (!live) return
         if (!track) {
           setFailed(true)
           return
         }
         playRef.current(track, [track])
-        // replace, not push: backing out of a link should land on Home, not on
-        // a loading screen that immediately replays the track.
-        router.replace('/player')
+        // Takes this screen's place rather than stacking on it: backing out of a
+        // link should land on Home, not on a loading screen that immediately
+        // replays the track. A player that is already open is used again.
+        router.dismissTo('/player')
       })
-      .catch(() => setFailed(true))
+      .catch(() => live && setFailed(true))
+    return () => {
+      live = false
+    }
   }, [params.source, params.id, params.t, params.a, params.d, router])
 
   return (
@@ -69,7 +74,7 @@ export default function PlayLinkScreen() {
           <Txt variant="caption" tone="dim" style={styles.copy}>
             The link may be old or incomplete.
           </Txt>
-          <Pressable style={styles.cta} onPress={() => router.replace('/')}>
+          <Pressable style={styles.cta} onPress={() => router.dismissTo('/')}>
             <Txt variant="label" style={{ color: color.accentFg }}>
               Go to Home
             </Txt>

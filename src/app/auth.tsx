@@ -7,21 +7,31 @@ import {
   type ReactNode,
 } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
-import { supabase, supabaseEnabled } from '../lib/supabase'
+import { endSession, supabase, supabaseEnabled } from '../lib/supabase'
+import { clearActivity } from '../../core/social'
+import { sendUnsent } from '../../core/unsent'
 import type { User } from '../lib/api'
 
 type AuthMode = 'login' | 'signup'
 
 interface AuthValue {
   user: User | null
+  /**
+   * Certain that nobody is signed in. No user alone can also mean the saved
+   * session is waiting for a connection to renew it.
+   */
+  signedOut: boolean
   loading: boolean
   loginWithGoogle: () => Promise<void>
   logout: () => Promise<void>
+  /** Throws when the name could not be saved. */
   rename: (name: string) => Promise<void>
   googleEnabled: boolean
   // Auth modal (sign-in / sign-up popup rendered inside the window)
   authOpen: boolean
   authMode: AuthMode
+  /** Why the sign-in just returned from failed. The modal opens to show it. */
+  authError: string | null
   openAuth: (mode?: AuthMode) => void
   closeAuth: () => void
 }
@@ -38,27 +48,43 @@ interface DesktopBridge {
 const desktop = (): DesktopBridge | undefined =>
   (window as unknown as { synapz?: DesktopBridge }).synapz
 
-// Complete a Supabase session from an OAuth deep-link callback URL. Handles both
-// PKCE (?code=) and implicit (#access_token=) returns. Used by the desktop
-// (Electron) synapz:// deep-link flow.
+// Complete a Supabase session from an OAuth deep-link callback URL (?code=).
+// Used by the desktop (Electron) synapz:// deep-link flow. Any page can open such
+// a link, so tokens in one are never taken: a code only works with the verifier
+// this window stored when it started the sign-in.
 async function completeOAuth(sb: SupabaseClient, callbackUrl: string) {
-  try {
-    const u = new URL(callbackUrl)
-    const code = u.searchParams.get('code')
-    if (code) {
-      await sb.auth.exchangeCodeForSession(code)
-      return
-    }
-    const frag = new URLSearchParams(u.hash.replace(/^#/, ''))
-    const access_token = frag.get('access_token')
-    const refresh_token = frag.get('refresh_token')
-    if (access_token && refresh_token) {
-      await sb.auth.setSession({ access_token, refresh_token })
-    }
-  } catch (err) {
-    console.error('OAuth callback failed', err)
+  const q = new URL(callbackUrl).searchParams
+  const code = q.get('code')
+  if (code) {
+    const { error } = await sb.auth.exchangeCodeForSession(code)
+    if (error) throw error
+  } else if (q.has('error')) {
+    throw new Error(q.get('error_description') || q.get('error')!)
   }
 }
+
+const RETURN_KEY = 'synapz:signInReturn'
+
+// Google only ever sends people back to the bare origin, so the shared playlist,
+// friend invite or session link they had open is put back here. It runs as this
+// module loads, before anything reads the address. The sign-in code stays for the
+// Supabase client, which removes it once used; a reported error is dropped.
+function restoreLink() {
+  try {
+    const saved = sessionStorage.getItem(RETURN_KEY)
+    sessionStorage.removeItem(RETURN_KEY)
+    const here = new URL(window.location.href)
+    const code = here.searchParams.get('code')
+    if (!code && !here.searchParams.has('error')) return
+    const link = new URL(saved || '/', here.origin)
+    link.searchParams.delete('code')
+    if (code) link.searchParams.set('code', code)
+    window.history.replaceState(null, '', link)
+  } catch {
+    /* storage blocked — they land on Home */
+  }
+}
+restoreLink()
 
 // Map a Supabase session into the app's lightweight User shape.
 function mapUser(session: Session | null): User | null {
@@ -66,7 +92,9 @@ function mapUser(session: Session | null): User | null {
   if (!u) return null
   const m = (u.user_metadata || {}) as Record<string, string>
   return {
-    name: m.full_name || m.name || (u.email ? u.email.split('@')[0] : 'Listener'),
+    id: u.id,
+    // full_name is Google's, and rewritten at every sign-in; see rename().
+    name: m.display_name || m.full_name || m.name || (u.email ? u.email.split('@')[0] : 'Listener'),
     email: u.email || '',
     picture: m.avatar_url || m.picture || '',
     provider: (u.app_metadata?.provider as string) || 'google',
@@ -76,26 +104,45 @@ function mapUser(session: Session | null): User | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  const [certain, setCertain] = useState(false)
   const [loading, setLoading] = useState(true)
   const [authOpen, setAuthOpen] = useState(false)
   const [authMode, setAuthMode] = useState<AuthMode>('login')
+  const [authError, setAuthError] = useState<string | null>(null)
+
+  const signInFailed = useCallback((err: unknown) => {
+    console.error('Sign-in failed', err)
+    // Not the reason itself: it can come out of a link anyone could have made.
+    setAuthError('Google sign-in didn’t finish. Please try again.')
+    setAuthOpen(true)
+  }, [])
 
   useEffect(() => {
     if (!supabase) {
       setLoading(false)
       return
     }
-    supabase.auth.getSession().then(({ data }) => {
+    // Offline with an expired session, the client keeps retrying for half a
+    // minute. Listening needs no account, so carry on as a guest meanwhile.
+    const giveUp = window.setTimeout(() => setLoading(false), 2000)
+    // Only a failed return from Google makes this report an error.
+    supabase.auth.initialize().then(({ error }) => error && signInFailed(error))
+    supabase.auth.getSession().then(({ data, error }) => {
       setUser(mapUser(data.session))
+      if (!error) setCertain(true)
       setLoading(false)
     })
     // Fires on sign-in (incl. completing the OAuth redirect), sign-out, refresh.
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(mapUser(session))
+      if (session || event === 'SIGNED_OUT') setCertain(true)
       setLoading(false)
     })
-    return () => sub.subscription.unsubscribe()
-  }, [])
+    return () => {
+      window.clearTimeout(giveUp)
+      sub.subscription.unsubscribe()
+    }
+  }, [signInFailed])
 
   // Desktop only: complete sign-in when the synapz:// OAuth deep link comes back
   // from the system browser.
@@ -103,13 +150,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const sb = supabase
     const bridge = desktop()
     if (!sb || !bridge?.isDesktop) return
-    const off = bridge.onOAuthCallback?.((url) => completeOAuth(sb, url))
+    const finish = (url: string) => void completeOAuth(sb, url).catch(signInFailed)
+    const off = bridge.onOAuthCallback?.(finish)
     // Cold start: pick up a deep link that arrived before this listener mounted.
     bridge.consumePendingOAuth?.().then((u) => {
-      if (u) completeOAuth(sb, u)
+      if (u) finish(u)
     })
     return off
-  }, [])
+  }, [signInFailed])
 
   // Auto-close the sign-in popup the moment a session exists.
   useEffect(() => {
@@ -117,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user])
 
   const openAuth = useCallback((mode: AuthMode = 'login') => {
+    setAuthError(null)
     setAuthMode(mode)
     setAuthOpen(true)
   }, [])
@@ -124,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithGoogle = useCallback(async () => {
     if (!supabase) return
+    setAuthError(null)
     const bridge = desktop()
     if (bridge?.isDesktop && bridge.openOAuth) {
       // Desktop: don't sign in inside the app window (Google blocks embedded
@@ -137,6 +187,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data?.url) bridge.openOAuth(data.url)
       return
     }
+    try {
+      sessionStorage.setItem(RETURN_KEY, window.location.pathname + window.location.search)
+    } catch {
+      /* storage blocked — signing in still works, see restoreLink() */
+    }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: window.location.origin },
@@ -149,8 +204,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     if (!supabase) return
-    await supabase.auth.signOut()
+    if (
+      (await sendUnsent()) &&
+      !window.confirm(
+        'Some changes to your songs and playlists aren’t saved to your account yet, and logging out loses them. Log out anyway?',
+      )
+    )
+      return
     setUser(null)
+    // Taking down what friends see still needs the session, as does closing a
+    // hosted room, which starts as the user goes. So the session itself ends last,
+    // but a dead connection doesn't get to hold it.
+    await Promise.race([clearActivity(), new Promise((r) => setTimeout(r, 2000))])
+    await endSession()
   }, [])
 
   const rename = useCallback(
@@ -158,10 +224,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabase || !user) return
       const clean = name.trim().slice(0, 60)
       if (!clean) return
-      const { data } = await supabase.auth.getUser()
-      const id = data.user?.id
-      await supabase.auth.updateUser({ data: { full_name: clean } })
-      if (id) await supabase.from('profiles').update({ name: clean }).eq('id', id)
+      const { error } = await supabase.auth.updateUser({ data: { display_name: clean } })
+      if (error) throw error
+      await supabase.from('profiles').update({ name: clean }).eq('id', user.id)
       setUser({ ...user, name: clean })
     },
     [user],
@@ -169,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value: AuthValue = {
     user,
+    signedOut: certain && !user,
     loading,
     loginWithGoogle,
     logout,
@@ -176,6 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     googleEnabled: supabaseEnabled,
     authOpen,
     authMode,
+    authError,
     openAuth,
     closeAuth,
   }

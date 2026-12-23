@@ -1,29 +1,31 @@
-// One cloud playlist. The name arrives as a query param so the header renders
-// before the tracks land, instead of showing an empty title for a beat.
+// One of the user's playlists. The name also arrives as a query param, so the
+// header has a title even when the playlist itself isn't on this phone.
 
-import { useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Alert, Pressable, StyleSheet } from 'react-native'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { Trash2 } from 'lucide-react-native'
 import type { Track } from '@core/types'
-import { cloudDeletePlaylist, cloudFetchPlaylistTracks } from '@core/cloud'
+import { goBack } from '../../lib/nav'
+import { usePlaylists } from '../../lib/playlists'
 import { TrackMenu } from '../../ui/TrackMenu'
 import { Txt } from '../../ui/Txt'
 import { TrackListScreen } from '../../ui/TrackListScreen'
 import { color, radius, space } from '../../ui/theme'
 
 export default function PlaylistScreen() {
-  const { id, name } = useLocalSearchParams<{ id: string; name?: string }>()
-  const router = useRouter()
-  const [tracks, setTracks] = useState<Track[] | null>(null)
+  const params = useLocalSearchParams<{ id: string; name?: string }>()
+  const { id } = params
+  const { playlists, remove, sync } = usePlaylists()
+  const playlist = playlists.find((p) => p.id === id)
+  const name = playlist?.name ?? params.name
   const [menuFor, setMenuFor] = useState<Track | null>(null)
 
-  useEffect(() => {
-    if (!id) return
-    void cloudFetchPlaylistTracks(id)
-      .then(setTracks)
-      .catch(() => setTracks([]))
-  }, [id])
+  useFocusEffect(
+    useCallback(() => {
+      void sync()
+    }, [sync]),
+  )
 
   const confirmDelete = () => {
     Alert.alert('Delete playlist?', `"${name ?? 'This playlist'}" will be removed from every device.`, [
@@ -31,13 +33,9 @@ export default function PlaylistScreen() {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          try {
-            await cloudDeletePlaylist(id)
-            router.back()
-          } catch {
-            Alert.alert("Couldn't delete", 'Check your connection and try again.')
-          }
+        onPress: () => {
+          remove(id)
+          goBack()
         },
       },
     ])
@@ -47,7 +45,7 @@ export default function PlaylistScreen() {
     <>
     <TrackListScreen
       title={name ?? 'Playlist'}
-      tracks={tracks}
+      tracks={playlist?.tracks ?? []}
       emptyText="This playlist is empty. Add songs from the ⋮ menu on any track."
       headerRight={
         <Pressable
@@ -68,7 +66,6 @@ export default function PlaylistScreen() {
       track={menuFor}
       onClose={() => setMenuFor(null)}
       removeFrom={{ id, name: name ?? 'this playlist' }}
-      onRemoved={(trackId) => setTracks((cur) => (cur ?? []).filter((t) => t.id !== trackId))}
     />
     </>
   )

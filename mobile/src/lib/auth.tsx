@@ -39,6 +39,11 @@ export interface AuthUser {
 
 interface AuthApi {
   user: AuthUser | null
+  /**
+   * Certain that nobody is signed in. No user alone can also mean the saved
+   * session is waiting for a connection to renew it.
+   */
+  signedOut: boolean
   /** True until the persisted session has been read — gate UI on it once. */
   loading: boolean
   signIn: () => Promise<void>
@@ -60,7 +65,9 @@ function mapUser(session: Session | null): AuthUser | null {
   return {
     id: u.id,
     email: u.email ?? '',
-    name: meta.full_name || meta.name || (u.email ? u.email.split('@')[0] : 'You'),
+    // display_name is the one the user chose; every Google sign-in rewrites the others.
+    name:
+      meta.display_name || meta.full_name || meta.name || (u.email ? u.email.split('@')[0] : 'You'),
     avatar: meta.avatar_url || meta.picture || '',
   }
 }
@@ -68,13 +75,17 @@ function mapUser(session: Session | null): AuthUser | null {
 async function completeFromUrl(url: string): Promise<void> {
   if (!supabase) return
   const u = new URL(url)
+  const frag = new URLSearchParams(u.hash.replace(/^#/, ''))
+  const refused = ['error_description', 'error']
+    .map((k) => u.searchParams.get(k) || frag.get(k))
+    .find(Boolean)
+  if (refused) throw new Error(refused)
   const code = u.searchParams.get('code')
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (error) throw error
     return
   }
-  const frag = new URLSearchParams(u.hash.replace(/^#/, ''))
   const access_token = frag.get('access_token')
   const refresh_token = frag.get('refresh_token')
   if (access_token && refresh_token) {
@@ -85,16 +96,22 @@ async function completeFromUrl(url: string): Promise<void> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
+  const [certain, setCertain] = useState(false)
   const [loading, setLoading] = useState(!!supabase)
 
   useEffect(() => {
     if (!supabase) return
-    void supabase.auth.getSession().then(({ data }) => {
-      setUser(mapUser(data.session))
-      setLoading(false)
-    })
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        setUser(mapUser(data.session))
+        if (!error) setCertain(true)
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false))
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(mapUser(session))
+      if (session || event === 'SIGNED_OUT') setCertain(true)
     })
     return () => sub.subscription.unsubscribe()
   }, [])
@@ -116,12 +133,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signOut = useCallback(async () => {
-    await supabase?.auth.signOut()
+    if (!supabase) return
+    // 'local': signing out on the phone must not end the session on the desktop.
+    const { error } = await supabase.auth.signOut({ scope: 'local' })
+    // Most errors still sign out here. When one didn't, the session is unreadable
+    // (expired, and no connection to renew it) but still stored.
+    if (error && (await supabase.auth.getSession()).error) throw error
   }, [])
 
   const value = useMemo<AuthApi>(
-    () => ({ user, loading, signIn, signOut }),
-    [user, loading, signIn, signOut],
+    () => ({ user, signedOut: certain && !user, loading, signIn, signOut }),
+    [user, certain, loading, signIn, signOut],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

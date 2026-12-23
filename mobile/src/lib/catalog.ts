@@ -22,6 +22,8 @@ interface CatalogPayload {
   tracks: Track[]
   artists?: (string | IndianArtist)[]
   scenes?: string[]
+  /** The site's catalogue version this copy came with. */
+  version?: string
 }
 
 const memory = new Map<CatalogName, CatalogPayload>()
@@ -31,6 +33,49 @@ const inflight = new Map<CatalogName, Promise<CatalogPayload>>()
 
 function cacheFile(name: CatalogName): File {
   return new File(Paths.cache, `synapz-catalog-${name}.json`)
+}
+
+/** The site's current version, asked once per session. */
+let current: Promise<string | null> | null = null
+
+function siteVersion(): Promise<string | null> {
+  current ??= fetch(`${env().apiBase}/catalog/index.json`)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((index: { version?: string } | null) => index?.version ?? null)
+    .catch(() => null)
+    .then((version) => {
+      // No answer: the next catalogue to load may ask again.
+      if (!version) current = null
+      return version
+    })
+  return current
+}
+
+async function download(name: CatalogName): Promise<CatalogPayload> {
+  // Asked first: if the site is updated in between, the new songs carry the old
+  // version and are fetched once more. The other way round they'd be missed.
+  const version = (await siteVersion()) ?? undefined
+  const url = `${env().apiBase}/catalog/${name}.json`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`catalog ${name}: HTTP ${res.status}`)
+  const payload = { ...((await res.json()) as CatalogPayload), version }
+  if (!payload.tracks?.length) throw new Error(`catalog ${name}: empty`)
+
+  memory.set(name, payload)
+  // Write after returning would be tidier, but a failed write must not fail
+  // the load — the catalogue is already usable in memory.
+  try {
+    cacheFile(name).write(JSON.stringify(payload))
+  } catch {
+    /* cache is an optimisation, not a requirement */
+  }
+  return payload
+}
+
+/** Replace a saved copy the site has moved on from. If that fails, it stays. */
+async function refresh(name: CatalogName, saved: CatalogPayload): Promise<void> {
+  const version = await siteVersion()
+  if (version && version !== saved.version) await download(name)
 }
 
 export async function loadCatalog(name: CatalogName): Promise<CatalogPayload> {
@@ -49,6 +94,7 @@ export async function loadCatalog(name: CatalogName): Promise<CatalogPayload> {
         const parsed = JSON.parse(f.textSync()) as CatalogPayload
         if (parsed?.tracks?.length) {
           memory.set(name, parsed)
+          void refresh(name, parsed).catch(() => {})
           return parsed
         }
       }
@@ -57,21 +103,7 @@ export async function loadCatalog(name: CatalogName): Promise<CatalogPayload> {
       // re-fetch rather than leaving the user with a permanently broken tab.
     }
 
-    const url = `${env().apiBase}/catalog/${name}.json`
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(`catalog ${name}: HTTP ${res.status}`)
-    const payload = (await res.json()) as CatalogPayload
-    if (!payload?.tracks?.length) throw new Error(`catalog ${name}: empty`)
-
-    memory.set(name, payload)
-    // Write after returning would be tidier, but a failed write must not fail
-    // the load — the catalogue is already usable in memory.
-    try {
-      cacheFile(name).write(JSON.stringify(payload))
-    } catch {
-      /* cache is an optimisation, not a requirement */
-    }
-    return payload
+    return download(name)
   })().finally(() => inflight.delete(name))
 
   inflight.set(name, job)
@@ -147,9 +179,13 @@ export function searchLoaded(query: string, limit = 60): Track[] {
   const q = query.trim().toLowerCase()
   if (q.length < 2) return []
   const out: Track[] = []
+  // Bollywood and Indian share songs.
+  const seen = new Set<string>()
   for (const payload of memory.values()) {
     for (const t of payload.tracks) {
+      if (seen.has(t.id)) continue
       if (t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)) {
+        seen.add(t.id)
         out.push(t)
         if (out.length >= limit) return out
       }

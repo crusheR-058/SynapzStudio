@@ -99,25 +99,6 @@ input {
   max-width: none;
 }
 
-/* Mobile app (Capacitor): the app fills the phone screen (no floating card), and
-   content honors the notch / status bar / home-indicator safe areas. */
-.is-native .wallpaper {
-  padding: 0;
-}
-.is-native .window {
-  max-width: none;
-  border-radius: 0;
-  border: none;
-  box-shadow: none;
-}
-.is-native .center,
-.is-native .sidebar {
-  padding-top: env(safe-area-inset-top);
-}
-.is-native .mnav {
-  padding-bottom: max(8px, env(safe-area-inset-bottom));
-}
-
 /* ============================================== animated "vibe" background */
 /* Fullscreen GPU canvas behind everything. Transparent when the vibe is "off",
    so the default look (the .wallpaper gradient) is unchanged. */
@@ -143,6 +124,11 @@ html[data-vibe]:not([data-vibe='off']) .nowfs {
 }
 html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   opacity: 0.32;
+}
+/* That also shows the page underneath, so hide it once the player has faded in. */
+.window:has(.nowfs) > :is(.app-grid, .mini, .mnav, .queuepanel) {
+  visibility: hidden;
+  transition: visibility 0s 0.25s;
 }
 .app-grid {
   display: grid;
@@ -180,20 +166,6 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
-}
-.brand__collapse {
-  margin-left: auto;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--panel);
-  color: var(--muted-foreground);
-}
-.brand__collapse:hover {
-  color: #fff;
-  background: var(--panel-strong);
 }
 .search {
   display: flex;
@@ -241,7 +213,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   text-transform: uppercase;
 }
 /* The first one sits directly under the search field — no gap needed there. */
-.menu-label:first-of-type {
+.search + .menu-label {
   margin-top: 4px;
 }
 .menu-label__n {
@@ -266,7 +238,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 11px 12px;
+  padding: 9px 12px;
   border-radius: 10px;
   color: var(--muted-foreground);
   font-size: 14.5px;
@@ -383,6 +355,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   gap: 16px;
   padding-top: 6px;
 }
+.head-block__text {
+  min-width: 0;
+}
 .eyebrow {
   font-size: 14px;
   color: var(--muted-foreground);
@@ -393,6 +368,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   font-size: 34px;
   font-weight: 800;
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
 }
 .more {
   display: inline-flex;
@@ -775,6 +751,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   letter-spacing: -0.03em;
   line-height: 1.05;
   margin: 8px 0 12px;
+  overflow-wrap: anywhere;
 }
 .phead__desc {
   color: var(--muted-foreground);
@@ -791,6 +768,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .bigplay {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--play-gradient);
   color: #fff;
@@ -1065,6 +1043,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  container-type: inline-size;
 }
 .player__now {
   display: flex;
@@ -1172,6 +1151,35 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   font-variant-numeric: tabular-nums;
   min-width: 34px;
   text-align: center;
+}
+
+/* The bar's width depends on the rails beside it as much as on the window. Give
+   up spacing first, then the Full screen button (Lyrics opens the same screen),
+   so the volume slider keeps its room. */
+@container (max-width: 670px) {
+  .player__row {
+    gap: 12px;
+  }
+  .player__side {
+    gap: 6px;
+  }
+  .player__transport {
+    gap: 10px;
+  }
+}
+@container (max-width: 584px) {
+  .player__row {
+    gap: 8px;
+  }
+  .player__side {
+    gap: 0;
+  }
+  .player__transport {
+    gap: 4px;
+  }
+  .player__side [aria-label='Full screen'] {
+    display: none;
+  }
 }
 
 /* range inputs */
@@ -1406,7 +1414,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   position: fixed;
   bottom: 36px;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0; /* not transform: the entrance animation uses that */
   background: rgba(27, 31, 42, 0.96);
   backdrop-filter: blur(20px);
   color: #fff;
@@ -1415,7 +1423,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   font-size: 14px;
   border: 1px solid var(--hairline);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  z-index: 100;
+  z-index: 110;
   animation: fade 0.2s ease;
 }
 
@@ -1464,6 +1472,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .phead__actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
 }
 .phead__cover--hindi {
@@ -1802,7 +1811,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .authmodal {
   position: absolute;
   inset: 0;
-  z-index: 80;
+  z-index: 96;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -1896,10 +1905,6 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .profile__avatar--img {
   object-fit: cover;
   padding: 0;
-}
-.profile__name {
-  display: flex;
-  align-items: center;
 }
 .profile__logout {
   margin-left: auto;
@@ -2011,12 +2016,17 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   padding: 5px 12px;
   border-radius: 999px;
   background: var(--panel);
   border: 1px solid var(--hairline);
   font-size: 12.5px;
   color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.acct-tag svg {
+  flex-shrink: 0;
 }
 .acct-actions {
   display: flex;
@@ -2211,6 +2221,15 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   .window {
     border-radius: 0;
   }
+  /* The window now starts at the top of the screen, and the installed web app
+     draws under the status bar. The inset is 0 everywhere else. */
+  .center,
+  .queuepanel {
+    padding-top: env(safe-area-inset-top);
+  }
+  .sidebar {
+    padding-top: calc(16px + env(safe-area-inset-top));
+  }
   .ttable__head,
   .trow2 {
     grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 56px;
@@ -2235,8 +2254,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   .search input,
   .navitem__label,
   .menu-label span,
-  .profile__meta,
-  .brand__collapse {
+  .profile__meta {
     display: none;
   }
   /* With its text hidden, the header's raised background would render as an
@@ -2268,7 +2286,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   position: absolute;
   bottom: calc(100% + 14px);
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0; /* not transform: the entrance animation uses that */
   width: 320px;
   max-height: min(70vh, 540px);
   overflow-y: auto;
@@ -2384,6 +2402,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .switch {
   position: relative;
   display: inline-block;
+  flex-shrink: 0;
   width: 38px;
   height: 22px;
   cursor: pointer;
@@ -2582,7 +2601,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   flex-direction: column;
   padding: 22px 30px 30px;
   background: var(--window);
-  overflow: hidden;
+  overflow: clip; /* not hidden: scripts (lyric auto-scroll) can still scroll that */
   animation: fade 0.25s ease;
 }
 .nowfs__bg {
@@ -2620,6 +2639,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 40px;
   align-items: center;
   padding-top: 14px;
@@ -2685,6 +2705,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 }
 .nowfs__sub .range--vol {
   width: 120px;
+  flex-basis: auto;
 }
 .nowfs__right {
   display: flex;
@@ -2695,7 +2716,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   background: rgba(0, 0, 0, 0.28);
   border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 18px;
-  overflow: hidden;
+  overflow: clip;
 }
 .nowfs__tabs {
   display: flex;
@@ -2737,7 +2758,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .lyrics {
   height: 100%;
   padding: 22px 26px;
-  overflow-y: auto;
+  overflow: hidden auto;
 }
 .lyrics--empty {
   display: grid;
@@ -2785,11 +2806,37 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   opacity: 0.7;
 }
 
-@media (max-width: 920px) {
+/* Short windows (the desktop app's default size is one): tighten the column and
+   give the artwork what's left of the height, so no control is cut off. */
+@media (min-width: 921px) and (min-height: 441px) and (max-height: 880px) {
+  .nowfs__left {
+    gap: 14px;
+  }
+  .nowfs__meta :is(h1, p) {
+    margin: 0;
+  }
+  .nowfs__art {
+    width: min(46vh, 360px, 100dvh - 456px);
+    height: min(46vh, 360px, 100dvh - 456px);
+  }
+}
+@media (min-width: 921px) and (min-height: 441px) and (max-height: 700px) {
+  .nowfs .viz {
+    display: none;
+  }
+  .nowfs__art {
+    width: min(46vh, 100dvh - 348px);
+    height: min(46vh, 100dvh - 348px);
+  }
+}
+@media (max-width: 920px), (max-height: 440px) {
   /* Stack the two columns in normal document flow. Previously this switched to a
      single-column GRID but kept align-items:center from the base rule — with the
      lyrics column far taller than the viewport, centering pulled it up over the
      artwork/controls (the overlap bug). Flexbox column stacks them safely. */
+  .nowfs {
+    padding-top: calc(22px + env(safe-area-inset-top));
+  }
   .nowfs__body {
     display: flex;
     flex-direction: column;
@@ -2797,20 +2844,12 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
     overflow-y: auto;
     gap: 24px;
   }
+  /* A definite height, so the lyrics/queue scroll inside their own box: following
+     the active line must not scroll the controls away. */
   .nowfs__right {
     flex: 0 0 auto;
-    height: auto;
+    height: max(300px, 70dvh);
     max-height: none;
-    min-height: 340px;
-  }
-  /* Let the lyrics/queue flow at natural height inside the single page scroll
-     instead of a nested percentage-height scroll box that can collapse. */
-  .nowfs__panel {
-    overflow: visible;
-  }
-  .lyrics {
-    height: auto;
-    overflow: visible;
   }
 }
 
@@ -3145,10 +3184,23 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   .app-grid {
     grid-template-columns: 1fr;
   }
+  .acct-actions {
+    flex-basis: 100%;
+  }
   .sidebar,
   .rail,
-  .player {
+  .player__now,
+  .player__pill {
     display: none;
+  }
+  /* All that's left of the bar is the live-session strip; stack it on .mini. */
+  .player {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: calc(130px + env(safe-area-inset-bottom));
+    z-index: 54;
+    padding: 0;
   }
   .center {
     min-width: 0;
@@ -3160,6 +3212,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
     padding: 0 16px;
     padding-bottom: calc(140px + env(safe-area-inset-bottom));
   }
+  .center:has(.listenbar) .center__scroll {
+    padding-bottom: calc(226px + env(safe-area-inset-bottom));
+  }
 
   /* reveal the mobile chrome */
   .mnav,
@@ -3168,47 +3223,26 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
     display: flex;
   }
 
-  /* touch devices have no hover — keep row actions visible & tappable */
-  .trow__num {
-    display: none;
-  }
-  .trow__play {
-    display: inline-flex;
-  }
-  .trow__queue,
-  .trow__like,
-  .trow2__queue,
-  .qrow__actions {
-    opacity: 1;
-  }
-  .card__play {
-    opacity: 1;
-    transform: none;
-  }
-  .qrow__grip {
-    display: none;
-  }
-
   /* keep the toast above the mini player + bottom nav stack */
   .toast {
     bottom: calc(148px + env(safe-area-inset-bottom));
     max-width: 92vw;
   }
+  .wallpaper:has(.listenbar) .toast {
+    bottom: calc(226px + env(safe-area-inset-bottom));
+  }
 
   /* extras popover: anchor it as a near-full-width sheet so it never clips */
   .exmenu {
     position: fixed;
-    left: 50%;
     bottom: calc(130px + env(safe-area-inset-bottom));
-    transform: translateX(-50%);
     width: min(92vw, 360px);
     max-height: 60vh;
   }
 
   /* full-screen now playing: single column, comfortable on a phone */
   .nowfs {
-    padding: 16px 16px 26px;
-    overflow-y: auto;
+    padding: calc(16px + env(safe-area-inset-top)) 16px 26px;
   }
   .nowfs__body {
     padding-top: 8px;
@@ -3222,9 +3256,6 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   }
   .nowfs__controls {
     gap: 18px;
-  }
-  .nowfs__right {
-    min-height: 50vh;
   }
 
   /* headings breathe a little less on small screens */
@@ -3245,6 +3276,39 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   }
   .import__name {
     font-size: 24px;
+  }
+  .phead {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .phead .phead__cover {
+    width: 140px;
+    height: 140px;
+    flex-basis: 140px;
+  }
+}
+
+/* touch devices have no hover — keep row actions visible & tappable */
+@media (hover: none), (pointer: coarse) {
+  .trow__num {
+    display: none;
+  }
+  .trow__play {
+    display: inline-flex;
+  }
+  .trow__queue,
+  .trow__like,
+  .trow2__queue,
+  .qrow__actions {
+    opacity: 1;
+  }
+  .card__play {
+    opacity: 1;
+    transform: none;
+  }
+  .qrow__grip {
+    display: none;
   }
 }
 
@@ -3647,6 +3711,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .sb-pls {
   overflow-y: auto;
   max-height: 230px;
+  /* Reach the sidebar's edge, or the scroll box clips the active-item bar. */
+  margin: 0 -16px;
+  padding: 0 16px;
   /* Don't shrink: the sidebar scrolls now, and a squeezed list hides its rows. */
   flex: 0 0 auto;
 }
@@ -3685,11 +3752,11 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .pop__scrim {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 100;
 }
 .pop {
   position: fixed;
-  z-index: 61;
+  z-index: 100;
   width: 252px;
   background: #1b1b20;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -3953,6 +4020,11 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   padding: 9px 12px;
   outline: none;
 }
+.share__wait:not(:empty) {
+  padding-bottom: 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
 .share__link .btn-solid {
   display: inline-flex;
   align-items: center;
@@ -4031,6 +4103,10 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   border-radius: 50%;
   background: var(--play-gradient);
   color: #fff;
+}
+.shadd__add:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .btn-del:disabled {
   opacity: 0.7;
@@ -4134,7 +4210,8 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   margin-top: 10px;
   opacity: 0.95;
 }
-.nowfs__kar {
+/* Scoped to the tab strip, whose own button rules would win otherwise. */
+.nowfs__tabs .nowfs__kar {
   margin-left: auto;
   font-size: 12px;
   font-weight: 700;
@@ -4144,7 +4221,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   border: 1px solid var(--hairline);
   transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
-.nowfs__kar.on {
+.nowfs__tabs .nowfs__kar.on {
   color: #fff;
   background: var(--play-gradient);
   border-color: transparent;
@@ -4434,8 +4511,8 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   padding: 8px 14px;
   margin-bottom: 2px;
   border-radius: 12px;
-  background: linear-gradient(90deg, rgba(255, 46, 76, 0.16), rgba(255, 46, 76, 0.04));
-  border: 1px solid rgba(255, 46, 76, 0.3);
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-rgb), 0.04));
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
   font-size: 13px;
 }
 .listenbar__dot {
@@ -4444,15 +4521,15 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   height: 8px;
   border-radius: 50%;
   background: var(--primary);
-  box-shadow: 0 0 0 0 rgba(255, 46, 76, 0.6);
+  box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.6);
   animation: listen-pulse 2s ease-out infinite;
 }
 @keyframes listen-pulse {
   70% {
-    box-shadow: 0 0 0 7px rgba(255, 46, 76, 0);
+    box-shadow: 0 0 0 7px rgba(var(--accent-rgb), 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(255, 46, 76, 0);
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0);
   }
 }
 .listenbar__label {
@@ -4480,11 +4557,6 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .listenbar__link:hover,
 .listenbar__leave:hover {
   background: rgba(255, 255, 255, 0.12);
-}
-.listenbar__err {
-  flex: 0 0 auto;
-  color: var(--primary);
-  font-size: 12px;
 }
 
 /* Invite popup — reuses .authmodal for the backdrop and card. */
@@ -4545,7 +4617,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   color: var(--muted-foreground);
 }
 .artistsearch:focus-within {
-  border-color: rgba(255, 46, 76, 0.5);
+  border-color: rgba(var(--accent-rgb), 0.5);
 }
 .artistsearch input {
   flex: 1 1 auto;
@@ -4660,7 +4732,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   outline: none;
 }
 .import__input:focus {
-  border-color: rgba(255, 46, 76, 0.55);
+  border-color: rgba(var(--accent-rgb), 0.55);
   background: rgba(255, 255, 255, 0.09);
 }
 .import__btns {
@@ -5266,6 +5338,11 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   direction: rtl; /* long paths truncate at the start, keeping the folder name */
   text-align: left;
 }
+/* Left-to-right marks, so the slashes at either end of the path stay there. */
+.localfiles__root > span::before,
+.localfiles__root > span::after {
+  content: '\200E';
+}
 .localfiles__root button {
   flex: 0 0 auto;
   display: grid;
@@ -5328,13 +5405,13 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 .room {
   position: absolute;
   right: 20px;
-  bottom: 168px;
-  z-index: 62;
+  bottom: 230px; /* clears the session strip above the player, which opens this */
+  z-index: 92;
   display: flex;
   flex-direction: column;
   width: 340px;
   max-width: calc(100% - 24px);
-  height: min(480px, calc(100% - 200px));
+  height: min(480px, calc(100% - 246px));
   border-radius: 16px;
   background: #14171e;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -5572,7 +5649,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
   right: 0;
   bottom: 130px;
   height: 300px;
-  z-index: 63;
+  z-index: 93;
   pointer-events: none;
   overflow: hidden;
 }
@@ -5616,11 +5693,19 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
     right: 12px;
     left: 12px;
     width: auto;
-    bottom: 150px;
-    height: min(440px, calc(100% - 180px));
+    bottom: calc(220px + env(safe-area-inset-bottom));
+    height: min(440px, calc(100% - 232px - env(safe-area-inset-bottom)));
   }
   .listenbar {
     flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 10px;
+    background-color: var(--panel-strong); /* it floats over the page here */
+  }
+  .listenbar__link,
+  .listenbar__leave {
+    padding: 5px 9px;
   }
 }
 
@@ -5680,7 +5765,8 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 }
 /* The row's action column was sized for three buttons; "Start radio" is a
    fourth. Widen it where there is room, and drop the button where the column
-   is already squeezed (it stays reachable on wider layouts). */
+   is already squeezed (it stays reachable on wider layouts). There the column
+   fits its buttons: rows of your own playlists have one more, Remove. */
 .trow,
 .tlist__head {
   grid-template-columns: 36px 1fr 120px 132px 60px;
@@ -5688,9 +5774,21 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__bg {
 @media (max-width: 920px) {
   .trow,
   .tlist__head {
-    grid-template-columns: 36px 1fr 92px 52px;
+    grid-template-columns: 36px minmax(0, 1fr) auto 52px;
+  }
+  .trow__actions {
+    gap: 5px;
   }
   .trow__radio {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  /* With Remove there's no room left for the title, so the length makes way. */
+  .tlist:has(.trow__remove) :is(.trow, .tlist__head) {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+  }
+  .tlist:has(.trow__remove) .trow__time {
     display: none;
   }
 }

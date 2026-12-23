@@ -45,7 +45,7 @@ export interface Recap {
   peakHour: number
   /** Distinct calendar days with at least one play. */
   activeDays: number
-  /** Longest run of consecutive listening days. */
+  /** Longest run of consecutive listening days that reaches into the period. */
   longestStreak: number
   /** Run of consecutive days ending today (or yesterday). */
   currentStreak: number
@@ -54,8 +54,9 @@ export interface Recap {
 
 const dayNum = (ms: number) => {
   const d = new Date(ms)
-  // Local-midnight day index; UTC math would split a late-night session in two.
-  return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86_400_000)
+  // The local calendar date, counted as if in UTC: local midnights aren't
+  // always 24 hours apart, UTC ones are.
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000
 }
 
 // Long-form uploads (podcasts, 1h mixes) would swamp the minutes estimate.
@@ -85,7 +86,11 @@ function personaFor(byHour: number[], plays: number, uniqueTracks: number) {
   return { title: 'All-Rounder', blurb: 'A bit of everything, at every hour of the day.' }
 }
 
-export function buildRecap(events: PlayEvent[]): Recap {
+/**
+ * Totals for the plays since `since`. Pass every play all the same: a streak
+ * doesn't start over with the month.
+ */
+export function buildRecap(events: PlayEvent[], since = 0, now = Date.now()): Recap {
   const trackAgg = new Map<string, { track: Track; count: number }>()
   const artistAgg = new Map<string, { artist: string; count: number; artwork: string }>()
   const byHour = new Array<number>(24).fill(0)
@@ -95,6 +100,8 @@ export function buildRecap(events: PlayEvent[]): Recap {
   for (const e of events) {
     const t = e.track
     if (!t?.id) continue
+    if (e.at) days.add(dayNum(e.at))
+    if (e.at < since) continue
     const cur = trackAgg.get(t.id)
     if (cur) cur.count++
     else trackAgg.set(t.id, { track: t, count: 1 })
@@ -106,24 +113,22 @@ export function buildRecap(events: PlayEvent[]): Recap {
       else artistAgg.set(artist, { artist, count: 1, artwork: t.artwork || '' })
     }
     seconds += Math.min(t.duration || UNKNOWN_SEC, MAX_COUNTED_SEC)
-    if (e.at) {
-      byHour[new Date(e.at).getHours()]++
-      days.add(dayNum(e.at))
-    }
+    if (e.at) byHour[new Date(e.at).getHours()]++
   }
 
   const sortedDays = [...days].sort((a, b) => a - b)
+  const firstDay = dayNum(since)
   let longest = 0
   let run = 0
   let prev = NaN
   for (const d of sortedDays) {
     run = d === prev + 1 ? run + 1 : 1
-    if (run > longest) longest = run
+    if (run > longest && d >= firstDay) longest = run
     prev = d
   }
   // The current streak survives until a full day is missed, so a streak that
   // ran through yesterday still counts before today's first play.
-  const today = dayNum(Date.now())
+  const today = dayNum(now)
   let current = 0
   let cursor = days.has(today) ? today : today - 1
   while (days.has(cursor)) {
@@ -144,7 +149,7 @@ export function buildRecap(events: PlayEvent[]): Recap {
     topArtists: [...artistAgg.values()].sort((a, b) => b.count - a.count).slice(0, 10),
     byHour,
     peakHour,
-    activeDays: days.size,
+    activeDays: sortedDays.filter((d) => d >= firstDay).length,
     longestStreak: longest,
     currentStreak: current,
     persona: personaFor(byHour, plays, trackAgg.size),

@@ -27,8 +27,9 @@ function hash(s: string): string {
 /** "03 - Artist - Title.mp3" -> { artist, title }, with the folder as fallback. */
 export function parseFileName(name: string, dir: string): { title: string; artist: string } {
   let base = name.replace(AUDIO_EXT, '').replace(/_/g, ' ').trim()
-  // Leading track numbers: "01 ", "01. ", "1 - ", "01-".
-  base = base.replace(/^\d{1,3}\s*[.\-–)]?\s+/, '').trim() || base
+  // Leading track numbers: "01 ", "01. ", "1 - ", "01-". A bare number without a
+  // leading zero stays, as it may belong to the name: "50 Cent - In Da Club".
+  base = base.replace(/^(?:0\d{1,2}(?:\s*[.\-–)]\s*|\s+)|\d{1,3}\s*[.\-–)]\s+)/, '').trim() || base
   const m = /^(.{1,80}?)\s+[-–—]\s+(.{1,})$/.exec(base)
   if (m) return { artist: m[1].trim(), title: m[2].trim() }
   return { title: base || name, artist: dir || 'Local file' }
@@ -72,24 +73,36 @@ export function tracksFromScan(files: LocalFile[]): Track[] {
 // Browser session library. Module-level so leaving the Local Files view and
 // coming back doesn't lose the folder the user just picked.
 let sessionTracks: Track[] = []
-let sessionUrls: string[] = []
 
 export const browserTracks = () => sessionTracks
 
-/** Browser: a FileList from <input webkitdirectory> -> tracks on object URLs. */
+/**
+ * The track as it can be played now. A browser file saved in an earlier session
+ * has a dead address: its live one if the folder was picked again, else null.
+ */
+export function playableNow(t: Track): Track | null {
+  if (t.source !== 'local' || !t.streamUrl.startsWith('blob:')) return t
+  return sessionTracks.find((s) => s.id === t.id) ?? null
+}
+
+/**
+ * Browser: add a FileList from <input webkitdirectory> to the session's library,
+ * as tracks on object URLs. Those stay valid until the page closes, because a
+ * song from an earlier folder may still be queued.
+ */
 export function loadBrowserFiles(files: FileList | File[]): Track[] {
-  for (const u of sessionUrls) URL.revokeObjectURL(u)
-  sessionUrls = []
-  const out: Track[] = []
+  const have = new Set(sessionTracks.map((t) => t.id))
+  const fresh: Track[] = []
   for (const f of Array.from(files)) {
     if (!AUDIO_EXT.test(f.name)) continue
     const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || ''
     const parts = rel.split('/')
     const dir = parts.length > 1 ? parts[parts.length - 2] : ''
-    const url = URL.createObjectURL(f)
-    sessionUrls.push(url)
-    out.push(toTrack(`local-${hash(`${rel || f.name}:${f.size}`)}`, f.name, dir, url))
+    const id = `local-${hash(`${rel || f.name}:${f.size}`)}`
+    if (have.has(id)) continue
+    have.add(id)
+    fresh.push(toTrack(id, f.name, dir, URL.createObjectURL(f)))
   }
-  sessionTracks = out.sort(byTitle)
+  sessionTracks = [...sessionTracks, ...fresh].sort(byTitle)
   return sessionTracks
 }

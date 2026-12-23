@@ -67,7 +67,7 @@ export const GLOBAL_SHORTCUTS: { keys: string; action: string }[] = [
   { keys: 'Ctrl + Alt + →', action: 'Next track' },
   { keys: 'Ctrl + Alt + ←', action: 'Previous track' },
   { keys: 'Ctrl + Alt + ↑ / ↓', action: 'Volume up / down' },
-  { keys: 'Ctrl + Alt + M', action: 'Toggle mini player' },
+  { keys: 'Ctrl + Alt + Shift + M', action: 'Toggle mini player' },
 ]
 
 export function toggleMiniPlayer(): void {

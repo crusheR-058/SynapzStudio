@@ -18,11 +18,14 @@ import {
 } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Track } from '@core/types'
+import { cleanTracks } from '@core/track'
 import { cloudFetchHistory, cloudRecordPlay } from '@core/cloud'
 import { useAuth } from './auth'
 import { usePlayer } from './player'
 
 const KEY = 'synapz.history.v1'
+/** Whose plays those are. Not set for a listener who never signed in. */
+const OWNER = 'synapz.history.owner'
 const MAX = 60
 /** How long a track must play before it counts as listened to. */
 const COMMIT_SEC = 8
@@ -39,52 +42,67 @@ export function useHistory(): HistoryApi {
 
 export function HistoryProvider({ children }: { children: ReactNode }) {
   const [history, setHistory] = useState<Track[]>([])
-  const { user } = useAuth()
+  const { user, signedOut } = useAuth()
   const { track, isPlaying, positionSec } = usePlayer()
 
-  const hydrated = useRef(false)
+  const [hydrated, setHydrated] = useState(false)
+  const owner = useRef<string | null>(null)
 
   useEffect(() => {
-    void AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        if (raw) setHistory(JSON.parse(raw) as Track[])
+    void AsyncStorage.multiGet([KEY, OWNER])
+      .then(([saved, savedOwner]) => {
+        owner.current = savedOwner[1]
+        if (saved[1]) setHistory(cleanTracks(JSON.parse(saved[1])))
       })
       .catch(() => {})
-      .finally(() => {
-        hydrated.current = true
-      })
+      .finally(() => setHydrated(true))
   }, [])
 
   useEffect(() => {
-    if (!hydrated.current) return
+    if (!hydrated) return
     void AsyncStorage.setItem(KEY, JSON.stringify(history)).catch(() => {})
-  }, [history])
+  }, [hydrated, history])
 
   // Prefer the cloud's view once signed in — it carries plays from desktop too.
-  const syncedFor = useRef<string | null>(null)
+  // What another account played on this phone is dropped first.
+  const userId = user?.id ?? null
   useEffect(() => {
-    if (!user || syncedFor.current === user.id) return
-    syncedFor.current = user.id
-    void cloudFetchHistory(MAX)
-      .then((rows) => {
-        if (rows.length) setHistory(rows)
-      })
-      .catch(() => {})
-  }, [user])
-
-  // One commit per visit to a track. Keyed by id rather than a boolean so
-  // replaying the same song later records again, but a pause-and-resume does
-  // not.
-  const committed = useRef<string | null>(null)
-  useEffect(() => {
-    if (!track) {
-      committed.current = null
+    if (!hydrated) return
+    if (!userId) {
+      if (!signedOut || !owner.current) return
+      owner.current = null
+      setHistory([])
+      void AsyncStorage.removeItem(OWNER).catch(() => {})
       return
     }
-    if (committed.current === track.id) return
+    if (owner.current !== userId) {
+      if (owner.current) setHistory([])
+      owner.current = userId
+      void AsyncStorage.setItem(OWNER, userId).catch(() => {})
+    }
+    let live = true
+    void cloudFetchHistory(MAX)
+      .then((rows) => {
+        if (live && rows?.length) setHistory(rows)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [hydrated, signedOut, userId])
+
+  // One commit per visit to a track: replaying the same song later records
+  // again, but a pause-and-resume does not.
+  const committed = useRef(false)
+  const trackId = track?.id
+  useEffect(() => {
+    committed.current = false
+  }, [trackId])
+  useEffect(() => {
+    if (!track || committed.current) return
     if (!isPlaying || positionSec < COMMIT_SEC) return
 
-    committed.current = track.id
+    committed.current = true
     setHistory((cur) => [track, ...cur.filter((t) => t.id !== track.id)].slice(0, MAX))
     void cloudRecordPlay(track).catch(() => {})
   }, [track, isPlaying, positionSec])

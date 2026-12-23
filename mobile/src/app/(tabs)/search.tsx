@@ -52,26 +52,42 @@ export default function SearchScreen() {
     }
     setBusy(true)
 
+    let audius: Track[] = []
+    let yt: Track[] = []
+    const paint = () => {
+      if (latest.current === term) setRows(build(searchLoaded(term), audius, yt))
+    }
+    let left = 2
+    const answered = () => {
+      if (--left === 0 && latest.current === term) setBusy(false)
+    }
     const id = setTimeout(() => {
-      const local = searchLoaded(term)
       // Paint the catalogue immediately; the network fills in behind it.
-      if (latest.current === term) setRows(build(local, [], []))
-
-      // allSettled, not all: one source failing must not blank the others.
-      void Promise.allSettled([searchTracks(term), searchYT(term)]).then(([a, y]) => {
-        if (latest.current !== term) return
-        setRows(
-          build(
-            local,
-            a.status === 'fulfilled' ? a.value : [],
-            y.status === 'fulfilled' ? y.value : [],
-          ),
-        )
-        setBusy(false)
-      })
+      paint()
+      void searchTracks(term)
+        .then((found) => {
+          audius = found
+          paint()
+        })
+        .catch(() => {})
+        .finally(answered)
     }, 320)
+    // YouTube searches are few and shared by everyone, so this one waits until
+    // the typing has really stopped rather than being spent on half a word.
+    const ytId = setTimeout(() => {
+      void searchYT(term)
+        .then((found) => {
+          yt = found
+          paint()
+        })
+        .catch(() => {})
+        .finally(answered)
+    }, 1200)
 
-    return () => clearTimeout(id)
+    return () => {
+      clearTimeout(id)
+      clearTimeout(ytId)
+    }
   }, [q])
 
   return (
@@ -152,13 +168,10 @@ function build(local: Track[], audius: Track[], yt: Track[]): Row[] {
   const rows: Row[] = []
 
   const section = (label: string, tracks: Track[], youtube = false) => {
-    const fresh = tracks.filter((t) => !seen.has(t.id))
+    const fresh = tracks.filter((t) => !seen.has(t.id) && seen.add(t.id))
     if (!fresh.length) return
     rows.push({ kind: 'header', label, youtube, id: `h:${label}` })
-    for (const t of fresh) {
-      seen.add(t.id)
-      rows.push({ kind: 'track', track: t, id: `t:${t.id}` })
-    }
+    for (const t of fresh) rows.push({ kind: 'track', track: t, id: `t:${t.id}` })
   }
 
   section('PLAYS IN THE BACKGROUND', audius)

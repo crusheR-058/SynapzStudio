@@ -18,24 +18,9 @@ const { app, dialog, ipcMain, protocol } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { Readable } = require('node:stream')
+const { MIME, isAudio, inside, scanFolders } = require('./scan.cjs')
 
 const SCHEME = 'synapz-file'
-
-const MIME = {
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.flac': 'audio/flac',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.oga': 'audio/ogg',
-  '.opus': 'audio/ogg',
-  '.weba': 'audio/webm',
-  '.webm': 'audio/webm',
-}
-
-const MAX_FILES = 5000
-const MAX_DEPTH = 8
 
 // Must run before the app is ready, i.e. at require time. `stream` is what lets
 // a media element treat the response as seekable.
@@ -66,48 +51,21 @@ function saveRoots() {
   }
 }
 
-const isAudio = (file) => Object.hasOwn(MIME, path.extname(file).toLowerCase())
-
 /** True if `file` is an audio file inside one of the user's chosen folders. */
 function allowed(file) {
   if (!path.isAbsolute(file) || !isAudio(file)) return false
   const full = path.resolve(file)
-  return roots.some((root) => {
-    const rel = path.relative(root, full)
-    return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
-  })
-}
-
-async function walk(dir, depth, out) {
-  if (out.length >= MAX_FILES || depth > MAX_DEPTH) return
-  let entries
-  try {
-    entries = await fs.promises.readdir(dir, { withFileTypes: true })
-  } catch {
-    return // unreadable folder (permissions, unplugged drive) — skip it
-  }
-  for (const e of entries) {
-    if (out.length >= MAX_FILES) return
-    if (e.name.startsWith('.')) continue
-    const full = path.join(dir, e.name)
-    if (e.isDirectory()) {
-      await walk(full, depth + 1, out)
-    } else if (e.isFile() && isAudio(e.name)) {
-      let size = 0
-      try {
-        size = (await fs.promises.stat(full)).size
-      } catch {
-        continue
-      }
-      out.push({ path: full, name: e.name, dir: path.basename(dir), size })
-    }
-  }
+  return roots.some((root) => inside(root, full))
 }
 
 async function scan() {
-  const files = []
-  for (const root of roots) await walk(root, 0, files)
-  return { roots, files, truncated: files.length >= MAX_FILES }
+  // Folders can be added or removed while a scan runs. Scan again until they
+  // stayed the same, so an older request can't answer with a removed folder.
+  for (;;) {
+    const scanned = roots
+    const found = await scanFolders(scanned)
+    if (scanned === roots) return { roots, ...found }
+  }
 }
 
 async function serve(request) {
@@ -173,7 +131,7 @@ function init(getWindow) {
     if (res.canceled || !res.filePaths.length) return null
     const picked = path.resolve(res.filePaths[0])
     if (!roots.includes(picked)) {
-      roots.push(picked)
+      roots = [...roots, picked] // a new array is how scan() notices
       saveRoots()
     }
     return scan()

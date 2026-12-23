@@ -53,8 +53,8 @@ API.
 > Note: extracting YouTube audio this way is a gray area under YouTube's Terms.
 > It's intended here for **personal, local listening**. An optional, fully
 > ToS-compliant path also exists via the YouTube Data API — set
-> `VITE_YOUTUBE_API_KEY` in `.env` (see `.env.example`) and it's used as a
-> fallback when the local helper isn't available.
+> `VITE_YOUTUBE_API_KEY` in `.env` (see `.env.example`) and searches use it
+> first, with the local helper as the fallback.
 
 ## Run it
 
@@ -96,9 +96,10 @@ with album art and a live progress bar.
    **name it exactly `Synapz Music`** (that name appears after "Listening to").
 2. Copy its **Application (Client) ID**.
    - For `npm run dev:electron`, put it in `.env` as `DISCORD_CLIENT_ID=…`.
-   - For a **packaged** build, either set `DISCORD_CLIENT_ID` in the environment
-     before building, or hard-code it in [`electron/main.cjs`](electron/main.cjs)
-     (`const DISCORD_CLIENT_ID = '…'`) so it ships inside the app.
+   - For a **packaged** build, replace the default id in
+     [`electron/main.cjs`](electron/main.cjs) (`const DISCORD_CLIENT_ID = …`) so
+     it ships inside the app. The variable is read when the app starts, so setting
+     it before building does nothing.
 3. *(Optional, nicer art)* Under **Rich Presence → Art Assets**, upload
    `synapz_logo` (large-image fallback) and `playing` / `paused` (small badges).
 4. The Discord **desktop app must be running**. Toggle presence any time under
@@ -125,24 +126,41 @@ electron-builder. Installers land in `release/` (gitignored).
 
 The web app's sidebar has a **Get the desktop app** link (web build only) pointing
 at this repo's [latest GitHub Release](https://github.com/crusheR-058/SynapzStudio/releases/latest).
-To populate it, push a version tag and let CI build + attach both installers:
+To populate it, bump the version, push the tag and let CI build + attach the
+installers:
 
 ```bash
-git tag v1.0.2
-git push origin v1.0.2
+npm version 1.6.0             # sets it in package.json, commits, tags v1.6.0
+git push origin main v1.6.0
 ```
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) builds on
-`windows-latest` + `macos-latest` (downloading the correct `yt-dlp` per OS), then
-a single `publish` job uploads everything to **one** GitHub Release via
-`GITHUB_TOKEN` — no secrets to configure. Three installers are produced:
+The tag must match the version in `package.json` or the workflow stops: installed
+apps compare against that version, so a tag without the bump updates nobody.
+
+These go in the repo's Actions **variables** (Settings → Secrets and variables →
+Actions → Variables) and are built into the app:
+
+| Variable | |
+| --- | --- |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | **Required** — sign-in and cloud sync. The workflow stops without them. |
+| `VITE_YOUTUBE_API_KEY` | Optional — faster YouTube search; `yt-dlp` is used without it. |
+| `VITE_LASTFM_API_KEY`, `VITE_LASTFM_API_SECRET` | Optional — one-click Last.fm. |
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) opens a draft
+release, builds on `windows-latest` + `macos-latest` (running the tests and
+downloading the correct `yt-dlp` per OS), uploads each build into that **one**
+draft via `GITHUB_TOKEN`, and publishes it once both are in. Three installers are
+produced:
 
 - **Windows:** `Synapz-Music-Setup-<v>.exe`
 - **macOS Apple Silicon:** `Synapz-Music-<v>-arm64.dmg`
 - **macOS Intel:** `Synapz-Music-<v>-x64.dmg`
 
+The `.yml` and `.blockmap` files next to them are what installed apps update
+from. Macs update from a `.zip`, which is only built once the Mac app is signed.
+
 > Publishing from each matrix job in parallel races and splits assets across
-> duplicate draft releases — that's why building and publishing are separate jobs.
+> duplicate draft releases — that's why the draft is opened first, in its own job.
 
 ### Opening the unsigned builds
 
@@ -168,6 +186,10 @@ automatically on the next release:
 | Windows | `WIN_CSC_LINK` (base64 of your `.pfx`), `WIN_CSC_KEY_PASSWORD` | An **OV/EV code-signing certificate** from a CA (DigiCert, Sectigo, …). Note: only an EV cert clears SmartScreen instantly; OV needs to build reputation. |
 | macOS sign | `MAC_CSC_LINK` (base64 of a **Developer ID Application** `.p12`), `MAC_CSC_KEY_PASSWORD` | An **Apple Developer account** ($99/yr) → export the cert from Keychain. |
 | macOS notarize | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Same Apple account; create an app-specific password at appleid.apple.com. |
+
+**Automatic updates on macOS need the signed build:** macOS refuses to install an
+update over an unsigned app, so until then Mac users download each new version
+themselves. Windows updates itself either way.
 
 Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 `base64 -i cert.pfx` (macOS), and paste the output as the secret value.
@@ -218,9 +240,10 @@ Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 - **Tray icon** with transport controls and an optional "keep playing in the
   tray" when the window is closed.
 - **Global hotkeys** — `Ctrl+Alt+Space` play/pause, `Ctrl+Alt+←/→` previous/next,
-  `Ctrl+Alt+↑/↓` volume, `Ctrl+Alt+M` mini player.
+  `Ctrl+Alt+↑/↓` volume, `Ctrl+Alt+Shift+M` mini player.
 - **Mini player** — a small always-on-top window with the artwork and controls.
-- Taskbar thumbnail controls and automatic updates.
+- Taskbar thumbnail controls and automatic updates (on macOS once the build is
+  signed).
 
 **Web app**
 - **Installable (PWA)** — a service worker caches the app shell, so it installs

@@ -1,35 +1,53 @@
 // The persistent player above the tab bar — mobile's answer to the web app's
 // bottom player bar. Tapping it opens the full Now Playing screen.
 //
+// Mounted once in the root layout, over every screen, rather than swapped in as
+// a custom tabBar: expo-router vendors its own bottom-tabs types, so wrapping
+// BottomTabBar means importing from a build-internal path that a minor upgrade
+// can move. On the tabs it sits above the bar; elsewhere, at the bottom edge.
+//
 // It carries a hairline progress line rather than a scrubber: at this height a
 // draggable track is a mis-tap waiting to happen, and the full screen is one tap
 // away for anyone who wants to seek.
 
 import { Pressable, View, StyleSheet } from 'react-native'
 import { Image } from 'expo-image'
-import { useRouter } from 'expo-router'
+import { useRouter, useSegments } from 'expo-router'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Play, Pause, SkipForward, Smartphone } from 'lucide-react-native'
 import { usePlayer } from '../lib/player'
 import { Txt } from './Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT } from './theme'
+import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from './theme'
+
+/** Screens that show the player themselves, or fill the phone for a moment. */
+const HIDDEN_ON = ['player', 'queue', 'listen', 'play']
 
 export function MiniPlayer() {
   const { track, isPlaying, positionSec, toggle, next, needsVideo } = usePlayer()
   const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const screen: string = useSegments()[0]
 
-  if (!track) return null
+  if (!track || HIDDEN_ON.includes(screen)) return null
 
   const pct = track.duration > 0 ? Math.min(1, positionSec / track.duration) : 0
 
   return (
-    <View style={styles.wrap}>
+    <View
+      style={[
+        styles.wrap,
+        screen === '(tabs)'
+          ? { bottom: TAB_BAR_HEIGHT + insets.bottom }
+          : { bottom: 0, paddingBottom: insets.bottom },
+      ]}
+    >
       <View style={styles.progressTrack}>
         <View style={[styles.progressFill, { width: `${pct * 100}%` }]} />
       </View>
 
       <Pressable
         style={styles.row}
-        onPress={() => router.push('/player')}
+        onPress={() => router.navigate('/player')}
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${track.title}. Open player.`}
       >
@@ -79,7 +97,9 @@ export function MiniPlayer() {
 
 const styles = StyleSheet.create({
   wrap: {
-    height: MINI_PLAYER_HEIGHT,
+    position: 'absolute',
+    left: 0,
+    right: 0,
     backgroundColor: color.window,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.hairlineLit,
@@ -87,7 +107,7 @@ const styles = StyleSheet.create({
   progressTrack: { height: 2, backgroundColor: color.panelStrong },
   progressFill: { height: 2, backgroundColor: color.accent },
   row: {
-    flex: 1,
+    height: MINI_PLAYER_HEIGHT - 2,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,

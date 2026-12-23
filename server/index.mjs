@@ -2,32 +2,24 @@ import express from 'express'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-// Load .env locally so SPOTIFY_CLIENT_ID/SECRET (and SESSION_SECRET) are
-// available to this dev server. Node 20.6+/24 built-in — no dotenv dependency.
+// Load .env locally so SPOTIFY_CLIENT_ID/SECRET are available to this dev
+// server. Node 20.6+/24 built-in — no dotenv dependency.
 // (On Vercel, env vars come from the project settings, so this is a no-op there.)
 try {
   process.loadEnvFile()
 } catch {
   /* no .env file — fine */
 }
-import {
-  currentUser,
-  publicUser,
-  signSession,
-  sessionCookie,
-  clearCookie,
-  verifyGoogleToken,
-  googleUser,
-} from '../lib/session.mjs'
 import { importSpotify, SpotifyError } from '../lib/spotify.mjs'
 
 /**
- * Synapz LOCAL dev backend — same auth logic as the Vercel functions in /api
- * (shared via lib/session.mjs: stateless signed-cookie sessions), plus the
- * keyless YouTube search via yt-dlp (which only runs locally — on Vercel the
- * frontend uses the YouTube Data API instead).
+ * Synapz LOCAL backend — Spotify playlist import (shared with the Vercel
+ * function via lib/spotify.mjs) plus the keyless YouTube search via yt-dlp
+ * (which only runs locally — on Vercel the frontend uses the YouTube Data API
+ * instead).
  */
 
 const PORT = process.env.PORT || 8787
@@ -39,41 +31,79 @@ const YTDLP =
   process.env.YTDLP_PATH ||
   path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
 
-function run(args, timeout = 25000) {
-  return new Promise((resolve, reject) => {
-    execFile(YTDLP, args, { timeout, maxBuffer: 1024 * 1024 * 24 }, (err, stdout, stderr) => {
-      if (err) reject(new Error(stderr?.toString() || err.message))
-      else resolve(stdout.toString())
-    })
+// yt-dlp.exe unpacks itself and starts a second process that does the work.
+// Killing only the first leaves that one running.
+function killTree(child) {
+  if (process.platform !== 'win32') return child.kill()
+  execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, (err) => {
+    if (err) child.kill()
   })
 }
 
+function ytdlp(args, timeout = 25000) {
+  return new Promise((resolve, reject) => {
+    // It unpacks into the temp folder and can't tidy up after being killed, so each
+    // run gets a folder of its own that is always removed.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'synapz-yt-'))
+    const child = execFile(
+      YTDLP,
+      // Short network limits, so it mostly gives up by itself before the timeout.
+      ['--socket-timeout', '10', '--extractor-retries', '1', ...args],
+      {
+        maxBuffer: 1024 * 1024 * 24,
+        windowsHide: true,
+        env: { ...process.env, TMP: tmp, TEMP: tmp, TMPDIR: tmp },
+      },
+      (err, stdout, stderr) => {
+        clearTimeout(timer)
+        fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, () => {})
+        if (err) reject(new Error(stderr?.toString() || err.message))
+        else resolve(stdout.toString())
+      },
+    )
+    const timer = setTimeout(() => {
+      killTree(child)
+      reject(new Error('yt-dlp timed out'))
+    }, timeout)
+  })
+}
+
+// Every lookup is a whole process, so only a few run at once and the line behind
+// them is limited too.
+const MAX_RUNNING = 4
+const MAX_WAITING = 40
+let running = 0
+const waiting = []
+
+async function run(args) {
+  if (running < MAX_RUNNING) running++
+  else if (waiting.length < MAX_WAITING) await new Promise((go) => waiting.push(go))
+  else throw new Error('Too many searches at once')
+  try {
+    return await ytdlp(args)
+  } finally {
+    // Hand the slot straight to the next in line, or give it back.
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
+}
+
 const app = express()
-app.use(express.json({ limit: '256kb' }))
 
-// --- auth (shared, stateless cookie sessions) ---------------------------
-app.post('/api/auth/google', async (req, res) => {
-  const payload = req.body?.credential ? await verifyGoogleToken(req.body.credential) : null
-  if (!payload?.email) return res.status(401).json({ error: 'invalid credential' })
-  const u = googleUser(payload)
-  res.setHeader('Set-Cookie', sessionCookie(signSession(u)))
-  res.json({ user: publicUser(u) })
-})
-
-app.get('/api/me', (req, res) => res.json({ user: publicUser(currentUser(req)) }))
-
-app.post('/api/profile/name', (req, res) => {
-  const u = currentUser(req)
-  if (!u) return res.status(401).json({ error: 'not logged in' })
-  const name = (typeof req.body?.name === 'string' ? req.body.name : '').trim()
-  if (name) u.name = name.slice(0, 60)
-  res.setHeader('Set-Cookie', sessionCookie(signSession(u)))
-  res.json({ user: publicUser(u) })
-})
-
-app.post('/api/auth/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', clearCookie())
-  res.json({ ok: true })
+// A web page can't read our replies, but its requests still start work here, and
+// a domain name pointed at 127.0.0.1 would even count as same-origin. So the Host
+// must be ours, and only our own pages may call the API.
+app.use((req, res, next) => {
+  const { host, origin } = req.headers
+  const port = req.socket.localPort
+  if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return res.sendStatus(403)
+  if (/^\/(api|yt)\//i.test(req.path)) {
+    const site = req.headers['sec-fetch-site'] || 'none'
+    if (site !== 'same-origin' && site !== 'none') return res.sendStatus(403)
+    if (origin && origin !== `http://${host}`) return res.sendStatus(403)
+  }
+  next()
 })
 
 // --- spotify playlist import (Client-Credentials; reads public playlists) ---
@@ -176,16 +206,23 @@ if (fs.existsSync(path.join(DIST, 'index.html'))) {
 }
 
 export function startBackend(port = PORT) {
-  return new Promise((resolve) => {
-    const server = app.listen(port, () => {
+  return new Promise((resolve, reject) => {
+    // Loopback only: nothing else on the network may reach this server.
+    const server = app.listen(port, '127.0.0.1', () => {
       console.log(`[synapz-api] listening on http://localhost:${port}`)
       resolve(server)
     })
+    server.once('error', reject) // e.g. the port is taken
   })
 }
 
 // Start listening when run directly (`node server/index.mjs`, `npm run dev:api`),
 // but NOT when imported (the Electron main process calls startBackend itself).
+// argv holds the path as typed, import.meta.url the real one, so links are
+// resolved first. In Electron argv[1] can be a synapz:// link, not a file.
+const script = process.argv[1]
 const invokedDirectly =
-  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url
+  script &&
+  fs.existsSync(script) &&
+  pathToFileURL(fs.realpathSync(script)).href === import.meta.url
 if (invokedDirectly) startBackend()

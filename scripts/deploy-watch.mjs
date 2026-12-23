@@ -18,7 +18,7 @@ const PROD_URL = 'https://synapz-music.vercel.app'
 const DEBOUNCE = Number(process.env.DEPLOY_DEBOUNCE_MS || 8000)
 
 // Only watch what actually ships to Vercel (NOT dist/.vercel — would loop).
-const WATCH_DIRS = ['src', 'api', 'lib', 'public']
+const WATCH_DIRS = ['src', 'core', 'api', 'lib', 'public']
 const WATCH_FILES = ['index.html', 'vite.config.ts', 'vercel.json', 'package.json']
 // Editor temp files / noise to ignore.
 const IGNORE = /(~$|\.tmp$|\.swp$|\.log$|(^|[\\/])\.[^\\/]*\.(swp|tmp)$|(^|[\\/])(node_modules|dist|\.vercel|\.git|\.screenshots)([\\/]|$))/i

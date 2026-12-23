@@ -204,11 +204,19 @@ export async function lastfmFinishAuth(token: string): Promise<string> {
 // page nobody else's plays are on. This is a best guess, not a parser.
 const NOISE =
   /\s*[\(\[][^)\]]*(official|video|audio|lyric|lyrics|visuali[sz]er|hd|4k|full song|remaster(ed)?)[^)\]]*[\)\]]/gi
-const TAIL = /\s*[|\-–—:]\s*(official\s+)?(music\s+|lyric(al)?\s+|full\s+)?(video|audio|song)\b.*$/i
+// "Official Video …", or a bare "Video" that ends its segment. "Video Games",
+// "Song 2" and "Song For Guy" are songs.
+const TAIL =
+  /\s*[|\-–—:]\s*(((official|music|lyric(al)?|full)\s+)+(video|audio|song)\b.*|((video|audio)\s+)?(video|audio|song)\s*([|\-–—:].*)?)$/i
+
+const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 export function scrobbleMeta(t: Track): { artist: string; track: string } {
-  let title = (t.title || '').replace(NOISE, '').replace(TAIL, '').trim()
+  let title = (t.title || '').replace(NOISE, '').trim()
   let artist = (t.artist || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim()
+  const cut = title.replace(TAIL, '').trim()
+  // Down to the artist's name alone, what was cut off was the song.
+  if (letters(cut) !== letters(artist)) title = cut
   if (t.source === 'youtube') {
     title = title.split('|')[0].trim()
     // "Artist - Title" is the dominant convention for music uploads.
@@ -221,9 +229,12 @@ export function scrobbleMeta(t: Track): { artist: string; track: string } {
   return { artist: artist || 'Unknown Artist', track: title || t.title || 'Unknown' }
 }
 
+/** A live station is not a song, however long it plays. */
+const isStation = (t: Track) => t.id.startsWith('radio:')
+
 export async function lastfmNowPlaying(t: Track): Promise<void> {
   const sk = ls.get(LS.session)
-  if (!sk) return
+  if (!sk || isStation(t)) return
   const m = scrobbleMeta(t)
   const params: Record<string, string> = { artist: m.artist, track: m.track, sk }
   if (t.duration) params.duration = String(Math.round(t.duration))
@@ -236,7 +247,7 @@ export async function lastfmNowPlaying(t: Track): Promise<void> {
 
 export async function lastfmScrobble(t: Track, startedAtMs: number): Promise<boolean> {
   const sk = ls.get(LS.session)
-  if (!sk) return false
+  if (!sk || isStation(t)) return false
   const m = scrobbleMeta(t)
   const params: Record<string, string> = {
     artist: m.artist,

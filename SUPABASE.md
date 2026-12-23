@@ -20,6 +20,13 @@ across every device**. You do the 4 steps below once; I wire the app to it.
    (It creates the tables + Row-Level Security so each user only sees their own
    data. Safe to re-run.)
 
+**Updating an existing project?** Run `schema.sql` again, then
+[`supabase/social.sql`](supabase/social.sql), **before** deploying an app version
+that changes them. Until it has been run, Listen Along rooms can't be opened or
+joined, and shared playlists stay readable by anyone. Desktop apps older than
+this version can't open shared playlists or join rooms after it, until they
+update themselves.
+
 ## 3. Turn on Google sign-in
 1. **Authentication → Providers → Google → enable**.
 2. Paste your existing Google OAuth **Client ID** and **Client Secret** (the same
@@ -30,8 +37,11 @@ across every device**. You do the 4 steps below once; I wire the app to it.
    click **Add URI**, paste that callback URL, **Save**.
 5. In Supabase **Authentication → URL Configuration**:
    - **Site URL:** `https://synapz-music.vercel.app`
-   - **Redirect URLs:** add both
-     `https://synapz-music.vercel.app` and `http://localhost:5173`
+   - **Redirect URLs:** add all of these
+     - `https://synapz-music.vercel.app` — the website
+     - `http://localhost:5173` — local development
+     - `synapz://auth-callback` — the desktop and phone apps. Without it,
+       their sign-in finishes on the website and the app never gets the session
 
 ## 4. Give me the two keys
 In Supabase: **Project Settings → API**. Copy:

@@ -15,6 +15,7 @@
 // Packaged builds only: an unpackaged run has no app-update.yml, so the updater
 // would throw on the first check.
 
+const { spawnSync } = require('node:child_process')
 const { app } = require('electron')
 const { autoUpdater } = require('electron-updater')
 
@@ -36,6 +37,16 @@ function post(status) {
 }
 
 /**
+ * macOS installs an update only over an app signed with a Developer ID. A build
+ * without one would download every release and then fail to apply it.
+ */
+function canInstall() {
+  if (process.platform !== 'darwin') return true
+  const { stderr } = spawnSync('codesign', ['-dv', app.getPath('exe')], { encoding: 'utf8' })
+  return /^TeamIdentifier=(?!not set)/m.test(stderr || '')
+}
+
+/**
  * Start the update loop. No-op outside a packaged build.
  * @param {import('electron').BrowserWindow} browserWindow
  */
@@ -45,8 +56,9 @@ function start(browserWindow) {
 
   // We install on quit rather than mid-session, so the user is never yanked out
   // of a track. `autoDownload` keeps the wait short when they do restart.
-  autoUpdater.autoDownload = true
-  autoUpdater.autoInstallOnAppQuit = true
+  const installs = canInstall()
+  autoUpdater.autoDownload = installs
+  autoUpdater.autoInstallOnAppQuit = installs
   autoUpdater.logger = {
     info: (m) => console.log('[synapz-update]', m),
     warn: (m) => console.warn('[synapz-update]', m),
@@ -54,7 +66,9 @@ function start(browserWindow) {
     debug: () => {},
   }
 
-  autoUpdater.on('update-available', (info) => post({ state: 'downloading', version: info.version }))
+  autoUpdater.on('update-available', (info) =>
+    post({ state: installs ? 'downloading' : 'manual', version: info.version }),
+  )
   autoUpdater.on('update-not-available', () => post({ state: 'idle' }))
   autoUpdater.on('download-progress', (p) =>
     post({ state: 'downloading', percent: Math.round(p.percent || 0), version: last.version }),

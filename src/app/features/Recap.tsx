@@ -16,6 +16,8 @@ import {
   periodTitle,
   type RecapPeriod,
 } from '../../lib/recap'
+import { playableNow } from '../../lib/local'
+import type { Track } from '../../lib/types'
 
 export function RecapView() {
   const { user } = useAuth()
@@ -25,14 +27,13 @@ export function RecapView() {
   const [period, setPeriod] = useState<RecapPeriod>('month')
   const [shareNote, setShareNote] = useState<string | null>(null)
 
-  const recap = useMemo(() => {
-    const since = periodStart(period)
-    return buildRecap(since ? events.filter((e) => e.at >= since) : events)
-  }, [events, period])
+  const recap = useMemo(() => buildRecap(events, periodStart(period)), [events, period])
 
   const title = periodTitle(period)
   const hourMax = Math.max(1, ...recap.byHour)
-  const topTracks = recap.topTracks.map((x) => x.track)
+  const topTracks = recap.topTracks
+    .map((x) => playableNow(x.track))
+    .filter((t): t is Track => !!t)
 
   const makeCard = async () => {
     // The card is drawn with the app's webfont; wait for it or the first export
@@ -67,10 +68,10 @@ export function RecapView() {
         await navigator.share(data)
         return
       }
-    } catch {
-      return // the share sheet was dismissed
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return // the share sheet was dismissed
     }
-    // No share sheet here (most desktop browsers): the clipboard is the next
+    // No working share sheet here (most desktop browsers): the clipboard is the next
     // most useful place for an image someone is about to paste into a chat.
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
@@ -182,12 +183,20 @@ export function RecapView() {
               <ol className="rank">
                 {recap.topTracks.map((x, i) => (
                   <li key={x.track.id}>
-                    <button className="rank__row" onClick={() => playContext(topTracks, x.track.id, 'Your top songs')}>
+                    <button
+                      className="rank__row"
+                      disabled={!playableNow(x.track)}
+                      onClick={() => playContext(topTracks, x.track.id, 'Your top songs')}
+                    >
                       <span className="rank__n">{i + 1}</span>
                       <Cover src={x.track.artwork} alt={x.track.title} className="rank__art" />
                       <span className="rank__meta">
                         <b title={x.track.title}>{x.track.title}</b>
-                        <i title={x.track.artist}>{x.track.artist}</i>
+                        {playableNow(x.track) ? (
+                          <i title={x.track.artist}>{x.track.artist}</i>
+                        ) : (
+                          <i>Add its folder in Local files to play it</i>
+                        )}
                       </span>
                       <span className="rank__count">{x.count}×</span>
                     </button>

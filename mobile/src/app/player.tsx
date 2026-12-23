@@ -7,15 +7,16 @@
 // stay visible and Play review looks for exactly that. Rather than apologise for
 // it, the screen states the trade plainly under the video.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { Pressable, View, StyleSheet, useWindowDimensions } from 'react-native'
 import { Image } from 'expo-image'
 import { LinearGradient } from 'expo-linear-gradient'
-import { useRouter } from 'expo-router'
+import { useIsFocused, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronDown, Play, Pause, SkipBack, SkipForward, Headphones, Heart, ListMusic } from 'lucide-react-native'
 import { usePlayer } from '../lib/player'
 import { useVideoSlot } from '../lib/VideoHost'
+import { goBack } from '../lib/nav'
 import { useLikes } from '../lib/likes'
 import { SeekBar } from '../ui/SeekBar'
 import { Txt } from '../ui/Txt'
@@ -30,15 +31,28 @@ export default function PlayerScreen() {
   const stageRef = useRef<View>(null)
   const { isLiked, toggle: toggleLike } = useLikes()
 
-  // Hand the slot back when this screen closes, so the player shrinks to its
-  // docked corner instead of staying expanded over the tabs.
-  useEffect(() => () => claim(null), [claim])
+  // Measured in WINDOW coordinates, because VideoHost lives at the root of the
+  // tree and its absolute offsets are relative to the window, not to this screen.
+  const place = useCallback(
+    () =>
+      stageRef.current?.measureInWindow((x, y, w, h) => claim({ x, y, width: w, height: h })),
+    [claim],
+  )
 
+  // Hand the slot back when this screen closes or another one covers it, so the
+  // player shrinks to its docked corner instead of staying expanded over them.
+  const focused = useIsFocused()
+  useEffect(() => {
+    if (!focused) return
+    place()
+    return () => claim(null)
+  }, [focused, place, claim])
 
-  if (!track) {
-    router.back()
-    return null
-  }
+  useEffect(() => {
+    if (!track) router.dismissTo('/')
+  }, [track, router])
+
+  if (!track) return null
 
   const liked = isLiked(track.id)
   const artSize = Math.min(width - space.xl * 2, 380)
@@ -47,7 +61,7 @@ export default function PlayerScreen() {
     <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
       <View style={styles.topBar}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={goBack}
           hitSlop={14}
           accessibilityRole="button"
           accessibilityLabel="Close player"
@@ -69,17 +83,11 @@ export default function PlayerScreen() {
 
       <View style={styles.stage}>
         {needsVideo ? (
-          // A placeholder the real player is positioned over. Measured in WINDOW
-          // coordinates, because VideoHost lives at the root of the tree and its
-          // absolute offsets are relative to the window, not to this screen.
+          // A placeholder the real player is positioned over.
           <View
             ref={stageRef}
             style={[styles.video, { width: artSize, height: (artSize * 9) / 16 }]}
-            onLayout={() =>
-              stageRef.current?.measureInWindow((x, y, w, h) =>
-                claim({ x, y, width: w, height: h }),
-              )
-            }
+            onLayout={() => focused && place()}
           />
         ) : (
           <Image

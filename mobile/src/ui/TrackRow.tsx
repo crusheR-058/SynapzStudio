@@ -35,7 +35,12 @@ export const TrackRow = memo(function TrackRow({
       accessibilityLabel={`Play ${track.title} by ${track.artist}`}
     >
       {index != null && (
-        <Txt variant="caption" tone={active ? 'accent' : 'dimmer'} style={styles.index}>
+        <Txt
+          variant="caption"
+          tone={active ? 'accent' : 'dimmer'}
+          style={styles.index}
+          numberOfLines={1}
+        >
           {index + 1}
         </Txt>
       )}
@@ -106,7 +111,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
   },
   pressed: { backgroundColor: color.panel },
-  index: { width: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  index: { minWidth: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
   art: { width: 46, height: 46, borderRadius: radius.sm, backgroundColor: color.panel },
   meta: { flex: 1, gap: 3 },
   sub: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

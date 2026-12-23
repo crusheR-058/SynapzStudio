@@ -1,18 +1,18 @@
 # Deploying Synapz Music to Vercel
 
-The app is now Vercel-ready: a static Vite frontend + **serverless functions** in
-`/api` (auth, premium, profile) using **stateless signed-cookie sessions** — no
-database, no in-memory state, no filesystem (all of which break on serverless).
-`yt-dlp` is local-dev only; in production, YouTube search uses the **Data API**.
+The app is a static Vite frontend + two small **serverless functions** in `/api`
+(YouTube search and Spotify playlist import). Accounts and synced data live in
+**Supabase**, which the browser talks to directly. `yt-dlp` runs only locally and
+in the desktop app; on Vercel, YouTube search uses the **Data API**.
 
 ## What runs where
 
 | Piece | Local dev (`npm run dev`) | Vercel (production) |
 | --- | --- | --- |
 | Frontend | Vite dev server `:5173` | static build in `dist/` |
-| Auth / premium API | Express `server/index.mjs` `:8787` | functions in `/api/*.mjs` |
-| YouTube search | yt-dlp (keyless, unlimited) | YouTube **Data API** (your key) |
-| Sessions | signed cookie (`lib/session.mjs`) | signed cookie (same lib) |
+| YouTube search | yt-dlp via Express `server/index.mjs` `:8787` (keyless, unlimited), or the Data API if you set a key | YouTube **Data API** (your key), `api/yt/search.mjs` |
+| Spotify import | same Express server | `api/spotify/playlist.mjs` |
+| Sign-in + cloud sync | Supabase | Supabase |
 | Music (Audius) | direct from browser | direct from browser |
 
 ## One-time deploy (run these locally)
@@ -28,15 +28,14 @@ vercel login
 #    (the folder name "SynapzStudio" is rejected — names must be lowercase).
 vercel link
 
-# 3. Add the three environment variables (to Production + Preview + Development)
-#    VITE_* are read at BUILD time by Vite; SESSION_SECRET at runtime.
-vercel env add VITE_GOOGLE_CLIENT_ID
-#   paste your OAuth client id, e.g. <id>.apps.googleusercontent.com
+# 3. Add the three environment variables (to Production + Preview + Development).
+#    VITE_* are read at BUILD time by Vite, so redeploy after changing one.
+vercel env add VITE_SUPABASE_URL
+#   https://<your-ref>.supabase.co — from the setup in SUPABASE.md
+vercel env add VITE_SUPABASE_ANON_KEY
+#   the public "anon" key, never the service_role key
 vercel env add VITE_YOUTUBE_API_KEY
 #   paste your YouTube Data API v3 key
-vercel env add SESSION_SECRET
-#   paste a long random string, e.g. generate one with:
-#     node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 # 4. Deploy to production
 vercel --prod
@@ -44,11 +43,21 @@ vercel --prod
 
 Vercel prints your URL, e.g. `https://synapz-music.vercel.app`.
 
+Without the Supabase variables the site still plays music, but sign-in, cloud
+sync, Friends and Listen Along are off. Optional: `SPOTIFY_CLIENT_ID` and
+`SPOTIFY_CLIENT_SECRET` (importing more than a playlist's first 100 songs) and
+`VITE_LASTFM_API_KEY` / `VITE_LASTFM_API_SECRET` — see
+[`.env.example`](.env.example).
+
+The CLI uploads your working folder and doesn't read `.gitignore`: whatever must
+stay on your machine, like `.env`, has to be listed in
+[`.vercelignore`](.vercelignore).
+
 ## Auto-deploy on save (continuous deploy)
 
-Leave this running in a terminal while you work — it watches `src/`, `api/`,
-`lib/`, `public/` + the root config files and runs `vercel --prod` a few seconds
-after you stop editing:
+Leave this running in a terminal while you work — it watches `src/`, `core/`,
+`api/`, `lib/`, `public/` + the root config files and runs `vercel --prod` a few
+seconds after you stop editing:
 
 ```bash
 npm run deploy:watch
@@ -61,27 +70,25 @@ npm run deploy:watch
 - Stop with Ctrl+C. Heads-up: every burst is a real deploy, and the Hobby plan
   allows 100 deploys/day — so run it while actively working, not 24/7.
 
-## After the first deploy — two Google Console updates
+## After the first deploy — two updates
 
 Both use your final Vercel domain (swap in yours):
 
-1. **Google OAuth client** (so Google login works on the live site)
-   → APIs & Services → Credentials → *Synapz Music* (OAuth client) →
-   **Authorized JavaScript origins** → add `https://YOUR-APP.vercel.app` → Save.
+1. **Supabase** (so Google login returns to the live site)
+   → Authentication → URL Configuration → **Site URL** and **Redirect URLs** →
+   add `https://YOUR-APP.vercel.app` → Save. The full list is in
+   [`SUPABASE.md`](SUPABASE.md), step 3.
 
 2. **YouTube Data API key** (so search works on the live site)
-   → Credentials → *Key_1* → **Application restrictions → Websites** →
-   add `https://YOUR-APP.vercel.app/*` → Save.
+   → Google Cloud Console → Credentials → your API key → **Application
+   restrictions → Websites** → add `https://YOUR-APP.vercel.app/*` → Save.
 
 (Allow ~1–2 min for Google to propagate, then hard-refresh the site.)
 
 ## Notes / trade-offs
 
 - **Search quota:** production search uses the YouTube Data API (~100 searches/
-  day on the free tier). Audius is keyless and unlimited; it always works.
-- **Sessions are in the cookie**, signed with `SESSION_SECRET` (HMAC — a user
-  can't forge premium). They're per-browser and last 30 days. There's no
-  cross-device account store; add Vercel KV/Postgres later if you want that.
-- **Google token** is decoded, not signature-verified (fine for personal use).
-  To harden, verify with `google-auth-library` inside `api/auth/google.mjs`.
+  day on the free tier, shared by everyone). Repeated searches are cached, and
+  `api/yt/search.mjs` limits how many new ones each visitor can make. Audius is
+  keyless and unlimited; it always works.
 - Re-deploy anytime with `vercel --prod` (or push to a connected Git repo).

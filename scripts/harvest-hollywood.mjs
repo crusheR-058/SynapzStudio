@@ -8,11 +8,12 @@
  *
  * Run:  node scripts/harvest-hollywood.mjs
  * The tracks play through the YouTube IFrame by id, so this costs ZERO API quota
- * at runtime. Re-run to refresh; do NOT hand-edit the generated data.
+ * at runtime. Re-run to refresh; do NOT hand-edit the generated data. If any
+ * search fails, the committed file is kept and the result goes to the temp folder.
  */
 import { execFile } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { saveCatalog } from './save-catalog.mjs'
 
 const ROOT = process.cwd()
 const YTDLP = path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
@@ -58,6 +59,8 @@ async function search(query, n) {
   return (data.entries || []).filter(Boolean)
 }
 
+let failed = 0 // searches that threw
+
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
 
 async function harvestArtist(artist, seen) {
@@ -78,6 +81,7 @@ async function harvestArtist(artist, seen) {
   try {
     take(await search(`${artist} official audio`, PER_ARTIST))
   } catch (e) {
+    failed++
     console.warn(`  ! "${artist}" audio search failed: ${e.message}`)
   }
   // Top up with official videos if the audio search was thin.
@@ -85,6 +89,7 @@ async function harvestArtist(artist, seen) {
     try {
       take(await search(`${artist} official video song`, PER_ARTIST))
     } catch (e) {
+      failed++
       console.warn(`  ! "${artist}" video search failed: ${e.message}`)
     }
   }
@@ -150,8 +155,8 @@ export function hollywoodByArtist(label: string): CatTrack[] {
   return HOLLYWOOD_TRACKS.filter((t) => t.cats.includes(label))
 }
 `
-  writeFileSync(OUT, header, 'utf8')
-  console.log(`\nWrote ${OUT}: ${all.length} tracks, ${artistsWithSongs.length} artists.`)
+  const file = saveCatalog(OUT, header, { songs: all.length, failed })
+  console.log(`\nWrote ${file}: ${all.length} tracks, ${artistsWithSongs.length} artists.`)
 }
 
 main().catch((e) => {

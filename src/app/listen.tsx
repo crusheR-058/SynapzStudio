@@ -27,6 +27,7 @@ import { useAuth } from './auth'
 import {
   hostRoom,
   joinRoom,
+  peekRoom,
   roomUrl,
   type GuestControls,
   type HostSession,
@@ -40,6 +41,7 @@ import {
   type SongRequest,
 } from '../lib/listen'
 import { setListenRoom } from '../lib/discord'
+import { cleanTrack } from '../../core/track'
 import type { Track } from '../lib/types'
 
 /** The reactions a room offers. Incoming ones outside this set are dropped. */
@@ -53,48 +55,20 @@ export type LiveReaction = Reaction & { key: number }
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
-/**
- * A track that arrived from another member, reduced to what is safe to play.
- *
- * Whatever a guest sends ends up in the host's player, so the payload is not
- * trusted: a YouTube track is rebuilt around its id alone (no stream URL — it
- * plays through the IFrame), and an Audius track must point at an https stream.
- * Anything else, including a local-file URL, is refused.
- */
-function cleanTrack(raw: unknown): Track | null {
-  const t = raw as Partial<Track> | null
-  if (!t || typeof t.id !== 'string' || typeof t.title !== 'string') return null
-  const base = {
-    id: t.id,
-    title: t.title.slice(0, 200),
-    artist: String(t.artist || '').slice(0, 120),
-    artistHandle: '',
-    duration: Number(t.duration) || 0,
-  }
-  const img = (u: unknown) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '')
-  if (t.source === 'youtube') {
-    if (!/^[\w-]{6,20}$/.test(t.id)) return null
-    return {
-      ...base,
-      source: 'youtube',
-      artwork: `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`,
-      artworkLarge: `https://i.ytimg.com/vi/${t.id}/maxresdefault.jpg`,
-      streamUrl: '',
-    }
-  }
-  if (t.source === 'audius' && typeof t.streamUrl === 'string' && /^https:\/\//.test(t.streamUrl)) {
-    return {
-      ...base,
-      source: 'audius',
-      artwork: img(t.artwork),
-      artworkLarge: img(t.artworkLarge) || img(t.artwork),
-      streamUrl: t.streamUrl,
-    }
-  }
-  return null
-}
-
 const byVotes = (list: SongRequest[]) => list.slice().sort((a, b) => b.votes.length - a.votes.length)
+
+/** Add this user's vote to a request, or take it back. */
+const toggleVote = (list: SongRequest[], id: string, userId: string) =>
+  list.map((r) =>
+    r.id !== id
+      ? r
+      : {
+          ...r,
+          votes: r.votes.includes(userId)
+            ? r.votes.filter((v) => v !== userId)
+            : [...r.votes, userId],
+        },
+  )
 
 interface ListenValue {
   room: Room | null
@@ -102,9 +76,12 @@ interface ListenValue {
   /** True while a room is being opened or joined. */
   busy: boolean
   error: string | null
+  clearError: () => void
+  /** Guests only: what the host is on. A null track while playing can't be shared. */
+  hostState: { track: Track | null; isPlaying: boolean } | null
   /** Start hosting. Returns the shareable URL, or null if it failed. */
   startHosting: () => Promise<string | null>
-  /** Join someone else's room by code. */
+  /** Join someone else's room by code. True if this session is already in it. */
   join: (code: string) => Promise<boolean>
   leave: () => Promise<void>
   shareUrl: string | null
@@ -115,13 +92,14 @@ interface ListenValue {
   unread: number
   panelOpen: boolean
   setPanelOpen: (open: boolean) => void
-  sendChat: (text: string) => void
+  /** False when it could not be delivered, as for requestSong. */
+  sendChat: (text: string) => Promise<boolean>
   reactions: LiveReaction[]
   sendReaction: (emoji: string) => void
   /** Sorted most-voted first. The host's copy is the source of truth. */
   requests: SongRequest[]
   myId: string | null
-  requestSong: (track: Track) => void
+  requestSong: (track: Track) => Promise<boolean>
   voteRequest: (id: string) => void
   /** Host only: put the song in the queue and clear the request. */
   acceptRequest: (id: string) => void
@@ -143,6 +121,8 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   const [members, setMembers] = useState<RoomMember[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const clearError = useCallback(() => setError(null), [])
+  const [hostState, setHostState] = useState<ListenValue['hostState']>(null)
 
   const hostRef = useRef<HostSession | null>(null)
   const guestRef = useRef<GuestSession | null>(null)
@@ -158,15 +138,22 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   const requestsRef = useRef<SongRequest[]>([])
   const reactionKey = useRef(0)
 
-  const events = (): RoomEvents | null => hostRef.current ?? guestRef.current
+  // A member is shown under the name they joined with, whatever a message says.
+  const membersRef = useRef<RoomMember[]>([])
+  const onMembers = useCallback((list: RoomMember[]) => {
+    membersRef.current = list
+    setMembers(list)
+  }, [])
+
+  const events = () => hostRef.current ?? guestRef.current
 
   // Live mirrors of player state for the engine (see file header).
   const trackRef = useRef(player.currentTrack)
   const playingRef = useRef(player.isPlaying)
   const progressRef = useRef(player.progress)
-  useEffect(() => void (trackRef.current = player.currentTrack), [player.currentTrack])
-  useEffect(() => void (playingRef.current = player.isPlaying), [player.isPlaying])
-  useEffect(() => void (progressRef.current = player.progress), [player.progress])
+  trackRef.current = player.currentTrack
+  playingRef.current = player.isPlaying
+  progressRef.current = player.progress
 
   // Player actions change identity on nearly every render; the engine holds its
   // controls object for the whole session, so it must reach them via a ref too.
@@ -180,10 +167,9 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     const g = guestRef.current
     hostRef.current = null
     guestRef.current = null
-    if (h) await h.close()
-    if (g) await g.leave()
     setRoom(null)
-    setMembers([])
+    setHostState(null)
+    onMembers([])
     setListenRoom(null) // drops the Discord "Listen Along" button
     setMessages([])
     setUnread(0)
@@ -193,7 +179,10 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     setMyId(null)
     setPanelOpenState(false)
     panelOpenRef.current = false
-  }, [])
+    if (g) actionsRef.current.followRoom(null)
+    await h?.close()
+    await g?.leave()
+  }, [onMembers])
 
   const showReaction = useCallback((r: Reaction) => {
     const key = ++reactionKey.current
@@ -211,7 +200,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     const sorted = byVotes(next).slice(0, MAX_REQUESTS)
     requestsRef.current = sorted
     setRequests(sorted)
-    hostRef.current?.send('requests', { list: sorted })
+    void hostRef.current?.send('requests', { list: sorted })
   }, [])
 
   // One handler per session, attached when the session is created. It is the
@@ -222,15 +211,14 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       session.onEvent((event: RoomEventName, payload: unknown) => {
         const p = (payload ?? {}) as Record<string, unknown>
         const from = String(p.userId || '')
-        const name = String(p.name || 'Listener').slice(0, 40)
+        const name =
+          membersRef.current.find((m) => m.userId === from)?.name ??
+          String(p.name || 'Listener').slice(0, 40)
 
         if (event === 'chat') {
           const text = String(p.text || '').trim().slice(0, MAX_TEXT)
           if (!text || !from) return
-          addMessage(
-            { id: String(p.id || newId()), userId: from, name, text, at: Number(p.at) || Date.now() },
-            false,
-          )
+          addMessage({ id: newId(), userId: from, name, text, at: Date.now() }, false)
         } else if (event === 'react') {
           const emoji = String(p.emoji || '')
           if (REACTIONS.includes(emoji)) showReaction({ userId: from, name, emoji })
@@ -265,19 +253,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
           }
         } else if (event === 'vote') {
           if (!isHost || !from) return
-          const id = String(p.requestId || '')
-          commitRequests(
-            requestsRef.current.map((r) =>
-              r.id !== id
-                ? r
-                : {
-                    ...r,
-                    votes: r.votes.includes(from)
-                      ? r.votes.filter((v) => v !== from)
-                      : [...r.votes, from],
-                  },
-            ),
-          )
+          commitRequests(toggleVote(requestsRef.current, String(p.requestId || ''), from))
         }
       })
     },
@@ -292,7 +268,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     setBusy(true)
     setError(null)
     await teardown()
-    const session = await hostRoom(displayName)
+    const session = await hostRoom(displayName).catch(() => null)
     setBusy(false)
     if (!session) {
       setError('Could not start the session. Check your connection and try again.')
@@ -300,11 +276,11 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     }
     hostRef.current = session
     bindEvents(session, true)
-    session.onMembers(setMembers)
+    session.onMembers(onMembers)
     setRoom(session.room)
     setListenRoom(session.room.code)
     return roomUrl(session.room.code)
-  }, [user, displayName, teardown, bindEvents])
+  }, [user, displayName, teardown, bindEvents, onMembers])
 
   const join = useCallback(
     async (code: string): Promise<boolean> => {
@@ -312,30 +288,49 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         setError('Sign in to join a Listen Along session.')
         return false
       }
+      if (events()?.room.code === code.trim().toLowerCase()) return true
       setBusy(true)
       setError(null)
+      const gone = () => {
+        setBusy(false)
+        setError('That session has ended or the link is invalid.')
+        return false
+      }
+      // Look before leaving: a dead link must not end the session they are in.
+      if (!(await peekRoom(code))) return gone()
       await teardown()
 
+      // The refs move at once: a tick can land before React has re-rendered, and
+      // would load the same song a second time.
       const controls: GuestControls = {
-        playTrack: (t) => actionsRef.current.playTrack(t),
+        playTrack: (t) => {
+          trackRef.current = t
+          playingRef.current = true
+          actionsRef.current.playTrack(t)
+        },
         seek: (s) => actionsRef.current.seek(s),
         setPlaying: (want) => {
-          if (playingRef.current !== want) actionsRef.current.togglePlay()
+          playingRef.current = want
+          actionsRef.current.setPlaying(want)
         },
+        setRate: (rate) => actionsRef.current.followRoom(rate),
         getPosition: () => progressRef.current,
         getTrackId: () => trackRef.current?.id ?? null,
         isPlaying: () => playingRef.current,
       }
 
-      const session = await joinRoom(code, displayName, controls)
-      setBusy(false)
+      // Before joining, because the room's song starts loading during the join.
+      actionsRef.current.followRoom(1)
+      const session = await joinRoom(code, displayName, controls).catch(() => null)
       if (!session) {
-        setError('That session has ended or the link is invalid.')
-        return false
+        actionsRef.current.followRoom(null)
+        return gone()
       }
+      setBusy(false)
       guestRef.current = session
       bindEvents(session, false)
-      session.onMembers(setMembers)
+      session.onMembers(onMembers)
+      session.onHostState((s) => setHostState({ track: s.track, isPlaying: s.isPlaying }))
       session.onEnded(() => {
         setError('The host ended the session.')
         void teardown()
@@ -343,8 +338,14 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       setRoom(session.room)
       return true
     },
-    [user, displayName, teardown, bindEvents],
+    [user, displayName, teardown, bindEvents, onMembers],
   )
+
+  // A room belongs to the account it was opened with. Signing out ends it, even
+  // when the sign-out came from another tab or while the room was still opening.
+  useEffect(() => {
+    if (room && user?.id !== myId) void teardown()
+  }, [room, myId, user?.id, teardown])
 
   // Host heartbeat. publish() throttles internally, so a steady 1s call is
   // cheap and keeps guests corrected even when nothing is changing.
@@ -355,6 +356,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         track: shareable(trackRef.current),
         positionSec: progressRef.current,
         isPlaying: playingRef.current,
+        rate: actionsRef.current.rate,
       })
     }, 1000)
     return () => window.clearInterval(id)
@@ -368,6 +370,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       track: shareable(player.currentTrack),
       positionSec: progressRef.current,
       isPlaying: player.isPlaying,
+      rate: actionsRef.current.rate,
     })
   }, [room?.isHost, player.currentTrack, player.isPlaying])
 
@@ -375,7 +378,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   // member list changing is the host's cue to send the current list again.
   useEffect(() => {
     if (!room?.isHost || !requestsRef.current.length) return
-    hostRef.current?.send('requests', { list: requestsRef.current })
+    void hostRef.current?.send('requests', { list: requestsRef.current })
   }, [room?.isHost, members.length])
 
   const setPanelOpen = useCallback((open: boolean) => {
@@ -384,11 +387,21 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     if (open) setUnread(0)
   }, [])
 
+  /** Send to the room, and say so when it did not get through. */
+  const deliver = useCallback(async (event: RoomEventName, payload: unknown): Promise<boolean> => {
+    const session = events()
+    const ok = !!(await session?.send(event, payload))
+    if (session && session === events()) {
+      setError(ok ? null : 'That could not be sent. Check your connection and try again.')
+    }
+    return ok
+  }, [])
+
   const sendChat = useCallback(
-    (raw: string) => {
+    async (raw: string) => {
       const session = events()
       const text = raw.trim().slice(0, MAX_TEXT)
-      if (!session || !text) return
+      if (!session || !text) return false
       const msg: ChatMessage = {
         id: newId(),
         userId: session.userId,
@@ -396,10 +409,12 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         text,
         at: Date.now(),
       }
-      session.send('chat', msg)
       addMessage(msg, true) // broadcasts don't echo back to the sender
+      const ok = await deliver('chat', msg)
+      if (!ok) setMessages((list) => list.filter((m) => m !== msg))
+      return ok
     },
-    [displayName, addMessage],
+    [displayName, addMessage, deliver],
   )
 
   const sendReaction = useCallback(
@@ -407,46 +422,35 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       const session = events()
       if (!session || !REACTIONS.includes(emoji)) return
       const r: Reaction = { userId: session.userId, name: displayName, emoji }
-      session.send('react', r)
+      void session.send('react', r)
       showReaction(r)
     },
     [displayName, showReaction],
   )
 
   const requestSong = useCallback(
-    (track: Track) => {
-      const session = events()
-      if (!session) return
+    async (track: Track) => {
       if (hostRef.current) {
         // The host asking is just the host queueing — no vote needed.
         actionsRef.current.addToQueue(track)
-        return
+        return true
       }
-      session.send('request', { track, userId: session.userId, name: displayName })
+      return deliver('request', { track, name: displayName })
     },
-    [displayName],
+    [displayName, deliver],
   )
 
-  const voteRequest = useCallback((id: string) => {
-    const session = events()
-    if (!session || hostRef.current) return
-    session.send('vote', { requestId: id, userId: session.userId })
-    // Reflect it at once; the host's next list confirms or corrects it.
-    setRequests((list) =>
-      byVotes(
-        list.map((r) =>
-          r.id !== id
-            ? r
-            : {
-                ...r,
-                votes: r.votes.includes(session.userId)
-                  ? r.votes.filter((v) => v !== session.userId)
-                  : [...r.votes, session.userId],
-              },
-        ),
-      ),
-    )
-  }, [])
+  const voteRequest = useCallback(
+    (id: string) => {
+      const session = events()
+      if (!session || hostRef.current) return
+      // Reflect it at once; the host's next list confirms or corrects it.
+      const flip = () => setRequests((list) => byVotes(toggleVote(list, id, session.userId)))
+      flip()
+      void deliver('vote', { requestId: id }).then((ok) => !ok && flip())
+    },
+    [deliver],
+  )
 
   const acceptRequest = useCallback(
     (id: string) => {
@@ -468,20 +472,21 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   )
 
   // Close the room if the app is closed mid-session, so guests aren't left
-  // following a host that no longer exists.
+  // following a host that no longer exists. Not on beforeunload: that also fires
+  // on a synapz:// hand-off, which leaves this page open and the room running.
   useEffect(() => {
-    const bye = () => {
-      void hostRef.current?.close()
-    }
-    window.addEventListener('beforeunload', bye)
-    return () => window.removeEventListener('beforeunload', bye)
-  }, [])
+    const bye = () => void teardown()
+    window.addEventListener('synapz:leaving', bye)
+    return () => window.removeEventListener('synapz:leaving', bye)
+  }, [teardown])
 
   const value: ListenValue = {
     room,
     members,
     busy,
     error,
+    clearError,
+    hostState,
     startHosting,
     join,
     leave: teardown,

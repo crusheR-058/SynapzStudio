@@ -4,7 +4,7 @@
 // locally. Playlists need an account, so the sign-in prompt sits with them
 // rather than gating the whole tab.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
@@ -18,9 +18,11 @@ import { Image } from 'expo-image'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Heart, ListMusic, LogOut, Plus } from 'lucide-react-native'
-import { cloudCreatePlaylist, cloudFetchPlaylists, type CloudPlaylist } from '@core/cloud'
+import { sendUnsent } from '@core/unsent'
 import { useAuth } from '../../lib/auth'
 import { useLikes } from '../../lib/likes'
+import { useListenAlong } from '../../lib/listenAlong'
+import { usePlaylists } from '../../lib/playlists'
 import { supabaseEnabled } from '../../lib/supabase'
 import { Prompt } from '../../ui/Prompt'
 import { Txt } from '../../ui/Txt'
@@ -31,33 +33,18 @@ export default function LibraryScreen() {
   const router = useRouter()
   const { user, loading, signIn, signOut } = useAuth()
   const { likes } = useLikes()
-  const [playlists, setPlaylists] = useState<CloudPlaylist[]>([])
+  const { leave } = useListenAlong()
+  const { playlists, create, sync } = usePlaylists()
   const [refreshing, setRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [naming, setNaming] = useState(false)
 
-  const load = useCallback(async () => {
-    if (!user) {
-      setPlaylists([])
-      return
-    }
-    try {
-      setPlaylists(await cloudFetchPlaylists())
-    } catch {
-      setPlaylists([])
-    }
-  }, [user])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  // A playlist created or deleted on another screen should be reflected on
+  // A playlist created or deleted on another device should be reflected on
   // return, not only after a manual pull-to-refresh.
   useFocusEffect(
     useCallback(() => {
-      void load()
-    }, [load]),
+      void sync()
+    }, [sync]),
   )
 
   const onSignIn = async () => {
@@ -71,14 +58,38 @@ export default function LibraryScreen() {
     }
   }
 
-  const onCreate = async (name: string) => {
-    setNaming(false)
+  const onSignOut = async () => {
+    if (!(await sendUnsent())) return finishSignOut()
+    Alert.alert(
+      "Some changes aren't saved yet",
+      'They have not reached your account, and signing out loses them. Try again with a connection to keep them.',
+      [
+        { text: 'Stay signed in', style: 'cancel' },
+        { text: 'Sign out anyway', style: 'destructive', onPress: () => void finishSignOut() },
+      ],
+    )
+  }
+
+  const finishSignOut = async () => {
     try {
-      await cloudCreatePlaylist(name)
-      await load()
+      // First, while the account may still close its own room.
+      await leave()
+      await signOut()
     } catch {
-      Alert.alert("Couldn't create playlist", 'Check your connection and try again.')
+      Alert.alert("Couldn't sign out", 'Check your connection and try again.')
     }
+  }
+
+  const onRefresh = async () => {
+    setRefreshing(true)
+    const ok = !user || (await sync().catch(() => false))
+    setRefreshing(false)
+    if (!ok) Alert.alert("Couldn't refresh", 'Check your connection and try again.')
+  }
+
+  const onCreate = (name: string) => {
+    setNaming(false)
+    create(name)
   }
 
   return (
@@ -86,14 +97,14 @@ export default function LibraryScreen() {
       <View style={styles.head}>
         <Txt variant="display">Library</Txt>
         {user ? (
-          <Pressable onPress={signOut} hitSlop={10} accessibilityLabel="Sign out">
+          <Pressable onPress={onSignOut} hitSlop={10} accessibilityLabel="Sign out">
             <LogOut size={19} color={color.dimmer} />
           </Pressable>
         ) : null}
       </View>
 
       <FlatList
-        data={playlists}
+        data={user ? playlists : []}
         keyExtractor={(p) => p.id}
         contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + TAB_BAR_HEIGHT + space.xl }}
         refreshControl={
@@ -102,11 +113,7 @@ export default function LibraryScreen() {
             tintColor={color.dim}
             colors={[color.accent]}
             progressBackgroundColor={color.panel}
-            onRefresh={async () => {
-              setRefreshing(true)
-              await load()
-              setRefreshing(false)
-            }}
+            onRefresh={onRefresh}
           />
         }
         ListHeaderComponent={

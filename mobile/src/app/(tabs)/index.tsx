@@ -5,10 +5,10 @@
 // when the screen locks, so the first thing a new user hears is the app at its
 // best rather than a video that stops the moment they switch apps.
 
-import { useEffect, useState } from 'react'
-import { ScrollView, View, RefreshControl, StyleSheet, Pressable } from 'react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { AppState, ScrollView, View, RefreshControl, StyleSheet, Pressable } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { Clapperboard, Film, Podcast, Radio } from 'lucide-react-native'
 import type { Track } from '@core/types'
 import { fetchTrending, fetchUnderground } from '@core/audius'
@@ -54,6 +54,18 @@ export default function HomeScreen() {
     prewarm()
   }, [])
 
+  // State, because the app can stay open from morning to night and nothing else
+  // on this screen changes with the clock.
+  const [hour, setHour] = useState(() => new Date().getHours())
+  useFocusEffect(
+    useCallback(() => {
+      const refresh = () => setHour(new Date().getHours())
+      refresh()
+      const sub = AppState.addEventListener('change', refresh)
+      return () => sub.remove()
+    }, []),
+  )
+
   return (
     <ScrollView
       style={styles.screen}
@@ -79,7 +91,7 @@ export default function HomeScreen() {
         <Txt variant="micro" tone="accent">
           SYNAPZ
         </Txt>
-        <Txt variant="display">{greeting()}</Txt>
+        <Txt variant="display">{greeting(hour)}</Txt>
       </View>
 
       <View style={styles.chips}>
@@ -128,8 +140,7 @@ export default function HomeScreen() {
   )
 }
 
-function greeting(): string {
-  const h = new Date().getHours()
+function greeting(h: number): string {
   if (h < 5) return 'Still up?'
   if (h < 12) return 'Good morning'
   if (h < 17) return 'Good afternoon'

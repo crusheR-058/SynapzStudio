@@ -8,10 +8,12 @@
 
 import { useEffect } from 'react'
 import { usePlayer } from './player'
-import { audioEngine, audioPosition, setOnEnded } from './audioEngine'
+import { audioEngine, audioPosition, setAudioEvents } from './audioEngine'
 
 export function AudioHost() {
-  const { registerEngine, setPosition, needsVideo, isPlaying, next } = usePlayer()
+  const {
+    registerEngine, setPosition, setPlaying, needsVideo, isPlaying, following, ended, failed,
+  } = usePlayer()
 
   useEffect(() => {
     registerEngine('audio', audioEngine)
@@ -19,11 +21,19 @@ export function AudioHost() {
   }, [registerEngine])
 
   // End-of-track advances the app's queue. Registered separately from the
-  // engine so the callback always points at the current `next`.
+  // engine so the callbacks always point at the current ones.
   useEffect(() => {
-    setOnEnded(next)
-    return () => setOnEnded(null)
-  }, [next])
+    setAudioEvents({
+      onEnded: ended,
+      onFailed: failed,
+      // A room guest's phone call pauses the sound, not the room. Passed on, the
+      // next tick would press play again in the middle of the call.
+      onPlaying: (on) => {
+        if (on || !following) setPlaying(on)
+      },
+    })
+    return () => setAudioEvents(null)
+  }, [ended, failed, following, setPlaying])
 
   useEffect(() => {
     // Only while this engine owns playback. During a YouTube track the player is

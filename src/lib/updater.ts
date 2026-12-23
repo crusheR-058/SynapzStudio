@@ -4,7 +4,10 @@
 // its state so the UI can say "update ready" and offer a restart. No-op on the
 // plain web build, which updates itself by virtue of being a web page.
 
-export type UpdateState = 'idle' | 'downloading' | 'ready'
+/** `manual`: a new version is out, but this build can't install it itself. */
+export type UpdateState = 'idle' | 'downloading' | 'ready' | 'manual'
+
+export const RELEASES_URL = 'https://github.com/crusheR-058/SynapzStudio/releases/latest'
 
 export interface UpdateStatus {
   state: UpdateState

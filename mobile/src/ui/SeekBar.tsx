@@ -35,10 +35,12 @@ export function SeekBar({
     width > 0 && durationSec > 0 ? Math.max(0, Math.min(durationSec, (x / width) * durationSec)) : 0
 
   const release = (x: number) => {
+    setDragX(null)
+    // With no known length, any spot on the bar would mean the start.
+    if (!width || !durationSec) return
     const sec = toSec(x)
     heldSec.current = sec
     holdUntil.current = Date.now() + HOLD_MS
-    setDragX(null)
     onSeek(sec)
   }
 

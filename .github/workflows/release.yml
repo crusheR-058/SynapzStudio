@@ -1,14 +1,15 @@
 name: Release desktop app
 
-# Cut a release by pushing a version tag, e.g.:
-#   git tag v1.0.0 && git push origin v1.0.0
-# You can also run it manually from the Actions tab.
+# Cut a release by pushing a version tag that matches package.json, e.g.:
+#   npm version 1.0.0 && git push origin main v1.0.0
+# To run it again by hand from the Actions tab, pick that tag (not a branch) under
+# "Use workflow from".
 #
-# Shape: `draft` opens ONE draft release, the matrix jobs build the Windows
-# (.exe) and macOS (.dmg) installers and upload straight into it, and `publish`
-# flips it visible once every build has landed. Opening the release up front is
-# what stops the parallel matrix jobs from racing to create it and splitting the
-# assets across duplicate drafts.
+# Shape: `draft` checks the tag and settings and opens ONE draft release, the
+# matrix jobs build the Windows (.exe) and macOS (.dmg) installers and
+# upload straight into it, and `publish` flips it visible once every build has
+# landed. Opening the release up front is what stops the parallel matrix jobs from
+# racing to create it and splitting the assets across duplicate drafts.
 #
 # Installers deliberately do NOT go through actions/upload-artifact. A release
 # is ~440MB of installers across the two runners, and artifact storage on the
@@ -29,6 +30,29 @@ jobs:
   draft:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      # Everything below names the release after the ref, so a branch would
+      # publish a release called "main". Installed apps compare against the
+      # version in package.json, so a tag ahead of it would update nobody. And an
+      # unset variable builds an app without sign-in, which every install would
+      # then update to.
+      - name: Check the tag and settings
+        env:
+          TAG: ${{ github.ref_name }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          want="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$TAG" != "$want" ]; then
+            echo "::error::releases are built from the tag $want (the version in package.json), not from $GITHUB_REF_TYPE $TAG"
+            exit 1
+          fi
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::set the VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY repository variables"
+            exit 1
+          fi
+
       - name: Open the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -77,14 +101,18 @@ jobs:
 
       - run: npm ci
 
+      - run: npm test
+
       # yt-dlp is gitignored, so fetch the right per-OS binary into bin/ — it's
       # copied into the app's resources (powers the keyless YouTube/Bollywood search).
       - name: Fetch yt-dlp
         shell: bash
         run: |
           mkdir -p bin
-          curl -L "${{ matrix.ytdlp_url }}" -o "${{ matrix.ytdlp_out }}"
+          curl --fail --location --retry 5 "${{ matrix.ytdlp_url }}" -o "${{ matrix.ytdlp_out }}"
           chmod +x "${{ matrix.ytdlp_out }}" || true
+          # Run it, so anything that isn't a working yt-dlp stops the release here.
+          "${{ matrix.ytdlp_out }}" --version
 
       # Code signing is DORMANT until you add the matching repo secrets. Crucially
       # we set CSC_LINK ONLY when a cert is actually present — an EMPTY CSC_LINK
@@ -139,7 +167,13 @@ jobs:
         run: |
           npm run icons
           npm run build
-          npx electron-builder ${{ matrix.eb_args }} --publish never
+          args="${{ matrix.eb_args }}"
+          # A Mac installs updates from a .zip, but only a signed one. Offered an
+          # unsigned one it says "Restart now" and then never updates.
+          if [ "${{ matrix.os }}" = "macos-latest" ] && [ -n "$CSC_LINK" ]; then
+            args="--mac dmg zip --arm64 --x64"
+          fi
+          npx electron-builder $args --publish never
 
       # Straight into the draft release — no artifact round-trip. latest.yml /
       # latest-mac.yml matter as much as the installers: they're the manifest
@@ -154,7 +188,8 @@ jobs:
         run: |
           shopt -s nullglob
           files=()
-          for f in release/*.exe release/*.dmg release/*.yml release/*.blockmap; do
+          # The .zip is what a Mac updates itself from; the .dmg is for people.
+          for f in release/*.exe release/*.dmg release/*.zip release/*.yml release/*.blockmap; do
             base="$(basename "$f")"
             # builder-debug.yml is electron-builder's own scratch output.
             [ "$base" = "builder-debug.yml" ] && continue

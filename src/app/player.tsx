@@ -5,21 +5,21 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react'
 import type { Repeat, Track } from '../lib/types'
 import { useAuth } from './auth'
-import {
-  cloudAddLike,
-  cloudFetchLikes,
-  cloudImportLikes,
-  cloudRecordPlay,
-  cloudRemoveLike,
-} from '../lib/cloud'
+import { cloudRecordPlay } from '../lib/cloud'
+import { createLikes } from '../../core/likes'
+import { storage } from '../../core/storage'
+import { playUrl } from '../../core/audius'
+import { cleanTracks } from '../../core/track'
+import { followOtherTabs, resyncWhenBack } from '../lib/resync'
 import { canStartRadio, recommendFor } from '../lib/recommend'
 import { pushPresence, clearPresence } from '../lib/discord'
 import { onMediaControl, pushNowPlaying } from '../lib/taskbar'
-import { recordPlay } from '../lib/playlog'
+import { countPlay, readTotals, recordPlay } from '../lib/playlog'
 
 declare global {
   interface Window {
@@ -40,12 +40,17 @@ function isIframeTrack(t: Track | null): boolean {
 function isAudioElTrack(t: Track | null): boolean {
   return !!t && !isIframeTrack(t) && !!t.streamUrl
 }
+const isLive = (t: Track | null) => !!t?.id.startsWith('radio:')
 
-interface RawStats {
-  listenedSec: number
-  plays: Record<string, number>
-  daily: Record<string, number>
-  tracks: Record<string, Track>
+/** Stop after this many tracks in a row fail: the trouble isn't the tracks. */
+const MAX_FAILS = 5
+
+/** A song, with where in the queue the player stands while it plays. */
+interface Spot {
+  track: Track
+  index: number
+  /** Added by hand with "Add to queue", so `index` is that of the song before it. */
+  queued: boolean
 }
 
 export interface PlayerStats {
@@ -105,6 +110,12 @@ interface PlayerState {
   sleep: SleepState
   canTuneAudio: boolean // current track supports crossfade (audio element)
   autoplay: boolean // keep playing similar songs when the queue ends
+  /** Goes up each time a play starts, a replay of the same song included. */
+  playId: number
+  /** The current track is a live station: no length, not seekable. */
+  live: boolean
+  /** A Listen Along host decides what plays (see followRoom). */
+  following: boolean
   playSource: PlaySource | null
 }
 
@@ -113,6 +124,8 @@ interface PlayerActions {
   /** Play one song and follow it with related songs. */
   playRadio: (track: Track) => void
   togglePlay: () => void
+  /** Play or pause, whichever it is now. Safe to repeat. */
+  setPlaying: (on: boolean) => void
   next: () => void
   prev: () => void
   seek: (seconds: number) => void
@@ -121,6 +134,8 @@ interface PlayerActions {
   toggleShuffle: () => void
   cycleRepeat: () => void
   toggleLike: (track: Track) => void
+  /** Like several at once, first = newest. Returns how many were new. */
+  likeAll: (tracks: Track[]) => number
   isLiked: (id: string) => boolean
   playContext: (tracks: Track[], startId?: string, label?: string) => void
   appendToContext: (tracks: Track[]) => void
@@ -138,6 +153,11 @@ interface PlayerActions {
   setSleepEndOfTrack: () => void
   clearSleep: () => void
   setAutoplay: (on: boolean) => void
+  /**
+   * Follow a Listen Along host at this speed: nothing here advances on its own,
+   * and the listener's own speed is kept for later. Null stops following.
+   */
+  followRoom: (rate: number | null) => void
 }
 
 type PlayerContextValue = PlayerState & PlayerActions
@@ -145,7 +165,6 @@ type PlayerContextValue = PlayerState & PlayerActions
 const PlayerContext = createContext<PlayerContextValue | null>(null)
 
 const LS = {
-  liked: 'synapz:liked',
   recent: 'synapz:recent',
   recentAt: 'synapz:recentAt',
   volume: 'synapz:volume',
@@ -158,7 +177,7 @@ const LS = {
 function load<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
+    return raw ? ((JSON.parse(raw) as T) ?? fallback) : fallback
   } catch {
     return fallback
   }
@@ -172,8 +191,29 @@ function save(key: string, value: unknown) {
   }
 }
 
+// Liked songs. The list keeps the key and shape older versions used: a cached
+// old page may still open it, and would crash on anything but an array.
+const LS_LIKED = 'synapz:liked'
+const LS_LIKED_META = 'synapz:likedMeta'
+
+const likes = createLikes(({ tracks, owner, pending }) => {
+  storage().set(LS_LIKED, JSON.stringify(tracks))
+  storage().set(LS_LIKED_META, JSON.stringify({ owner, pending }))
+})
+
+const readLikes = (key: string): unknown => {
+  try {
+    return JSON.parse(storage().get(key) || 'null')
+  } catch {
+    return null
+  }
+}
+
+const loadLikes = () => likes.hydrate(readLikes(LS_LIKED), readLikes(LS_LIKED_META))
+loadLikes()
+
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, signedOut } = useAuth()
 
   // Two <audio> "decks" so we can crossfade one track into the next. With
   // crossfade off, only deck 0 is ever used — identical to a single element.
@@ -201,8 +241,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [muted, setMuted] = useState(false)
   const [shuffle, setShuffle] = useState(false)
   const [repeat, setRepeat] = useState<Repeat>('off')
-  const [liked, setLiked] = useState<Track[]>(() => load(LS.liked, []))
-  const [recent, setRecent] = useState<Track[]>(() => load(LS.recent, []))
+  const liked = useSyncExternalStore(likes.subscribe, likes.get)
+  const [recent, setRecent] = useState<Track[]>(() =>
+    cleanTracks(load(LS.recent, []), { local: true }),
+  )
   const [recentAt, setRecentAt] = useState<Record<string, number>>(() => load(LS.recentAt, {}))
   const [error, setError] = useState<string | null>(null)
 
@@ -211,23 +253,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [sleep, setSleep] = useState<SleepState>({ endsAt: null, endOfTrack: false })
   const [autoplay, setAutoplayState] = useState<boolean>(() => load(LS.autoplay, true))
   const [playSource, setPlaySource] = useState<PlaySource | null>(null)
+  const [playId, setPlayId] = useState(0)
+  const [followRate, setFollowRate] = useState<number | null>(null)
+  const speed = followRate ?? rate
 
-  const statsRef = useRef<RawStats>(
-    load(LS.stats, { listenedSec: 0, plays: {}, daily: {}, tracks: {} }),
-  )
+  const [stats] = useState(() => readTotals(load(LS.stats, null)))
 
-  // Refs mirror state for use inside stable event handlers.
+  // Refs mirror state for use inside stable event handlers. Those of the queue,
+  // the index and the current track are set together with the state instead: the
+  // engine can move twice before React renders once.
   const queueRef = useRef(queue)
   const indexRef = useRef(index)
   const userQueueRef = useRef(userQueue)
   const shuffleRef = useRef(shuffle)
   const repeatRef = useRef(repeat)
+  const queuedRef = useRef(false) // the current track came from the user's own queue
+  const pastRef = useRef<Spot[]>([]) // what Previous goes back through
   const progressRef = useRef(0)
   const currentTrackRef = useRef<Track | null>(null)
   const isPlayingRef = useRef(false)
   const volRef = useRef(muted ? 0 : volume) // 0-100, effective (0 when muted)
   const volLevelRef = useRef(volume) // 0-100, stored level (ignores mute)
-  const rateRef = useRef(rate)
+  const volBeforeRef = useRef(volume || 80) // the level before the last change
+  const volChangedRef = useRef(0) // when that change last moved
+  const speedRef = useRef(speed)
+  const followRef = useRef<number | null>(null)
   const crossfadeRef = useRef(crossfade)
   const sleepRef = useRef(sleep)
   const autoplayRef = useRef(autoplay)
@@ -239,17 +289,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const radioExtendedForRef = useRef<string | null>(null) // seed already asked about
   const radioAdvanceRef = useRef(false) // the queue ran out while waiting on a fetch
   const shufHistRef = useRef<number[]>([]) // recently shuffled-to indices (smart shuffle)
-  const handleEndedRef = useRef<() => void>(() => {})
-  const advanceRef = useRef<() => void>(() => {})
-  useEffect(() => void (queueRef.current = queue), [queue])
-  useEffect(() => void (indexRef.current = index), [index])
-  useEffect(() => void (userQueueRef.current = userQueue), [userQueue])
+  // --- the engine ---
+  // What the players (two <audio> decks and the YouTube IFrame) are meant to be
+  // doing. They can't be asked: one that is still loading reports neither
+  // playing nor paused, and what they do report arrives late.
+  const wantRef = useRef(false) // playing, or trying to
+  const startedRef = useRef(false) // this play has been heard, and is recorded
+  const overRef = useRef<'ended' | 'failed' | null>(null) // why nothing sounds any more
+  const failsRef = useRef(0) // tracks that failed since one last played
+  const engineRef = useRef({
+    started: () => {},
+    ended: () => {},
+    failed: (_why: string) => {},
+    blocked: () => {},
+    halt: () => {},
+    advance: (): boolean => false,
+  })
   useEffect(() => void (shuffleRef.current = shuffle), [shuffle])
   useEffect(() => void (repeatRef.current = repeat), [repeat])
   useEffect(() => void (progressRef.current = progress), [progress])
-  useEffect(() => void (currentTrackRef.current = currentTrack), [currentTrack])
   useEffect(() => void (isPlayingRef.current = isPlaying), [isPlaying])
-  useEffect(() => void (rateRef.current = rate), [rate])
   useEffect(() => void (crossfadeRef.current = crossfade), [crossfade])
   useEffect(() => void (sleepRef.current = sleep), [sleep])
   useEffect(() => void (autoplayRef.current = autoplay), [autoplay])
@@ -279,6 +338,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }, 500)
   }, [stopYtPoll])
 
+  const loadYtApi = useCallback(() => {
+    if (window.YT?.Player || document.getElementById('yt-iframe-api')) return
+    const s = document.createElement('script')
+    s.id = 'yt-iframe-api'
+    s.src = 'https://www.youtube.com/iframe_api'
+    // If the API can't load (ad-blocker, offline, CSP) a YouTube track would
+    // otherwise spin forever — surface it and skip so autoplay isn't wedged.
+    s.onerror = () => {
+      s.remove() // the next YouTube track asks for it again
+      if (isIframeTrack(currentTrackRef.current)) {
+        engineRef.current.failed('YouTube player couldn’t load')
+      }
+    }
+    document.body.appendChild(s)
+  }, [])
+
+  // Hand the waiting video to the YouTube player, or fetch the player first and
+  // do it once that is ready.
+  const openYt = useCallback(() => {
+    if (!pendingYtRef.current || !wantRef.current) return
+    if (!ytReadyRef.current) return loadYtApi()
+    ytRef.current.loadVideoById(pendingYtRef.current)
+    pendingYtRef.current = null
+  }, [loadYtApi])
+
   useEffect(() => {
     let cancelled = false
     const create = () => {
@@ -297,36 +381,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             } catch {
               /* noop */
             }
-            if (pendingYtRef.current) {
-              ytRef.current.loadVideoById(pendingYtRef.current)
-              pendingYtRef.current = null
-            }
+            openYt()
           },
           onStateChange: (e: any) => {
+            // Stopping a video for an <audio> track still reports states here.
+            if (!isIframeTrack(currentTrackRef.current)) return
             const S = window.YT.PlayerState
             if (e.data === S.PLAYING) {
-              setIsPlaying(true)
-              setIsBuffering(false)
+              engineRef.current.started()
               try {
-                ytRef.current.setPlaybackRate(rateRef.current)
+                ytRef.current.setPlaybackRate(speedRef.current)
               } catch {
                 /* noop */
               }
               startYtPoll()
-            } else if (e.data === S.PAUSED) {
-              setIsPlaying(false)
             } else if (e.data === S.BUFFERING) {
-              setIsBuffering(true)
+              if (wantRef.current) setIsBuffering(true)
+            } else if (!startedRef.current) {
+              // The previous video stopping to make way for this one.
+            } else if (e.data === S.PAUSED) {
+              engineRef.current.halt()
             } else if (e.data === S.ENDED) {
               stopYtPoll()
-              handleEndedRef.current()
+              engineRef.current.ended()
             }
+          },
+          onAutoplayBlocked: () => {
+            if (isIframeTrack(currentTrackRef.current)) engineRef.current.blocked()
           },
           onError: () => {
             // e.g. video not embeddable / removed — skip to the next track.
-            setIsBuffering(false)
-            setError('Skipping a track that can’t be embedded…')
-            advanceRef.current()
+            if (isIframeTrack(currentTrackRef.current)) {
+              engineRef.current.failed('This track can’t be embedded')
+            }
           },
         },
       })
@@ -340,40 +427,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         prevCb?.()
         create()
       }
-      if (!document.getElementById('yt-iframe-api')) {
-        const s = document.createElement('script')
-        s.id = 'yt-iframe-api'
-        s.src = 'https://www.youtube.com/iframe_api'
-        // If the API can't load (ad-blocker, offline, CSP) a YouTube track would
-        // otherwise spin forever — surface it and skip so autoplay isn't wedged.
-        s.onerror = () => {
-          if (cancelled) return
-          if (isIframeTrack(currentTrackRef.current)) {
-            setIsBuffering(false)
-            setError('YouTube player couldn’t load — skipping this track.')
-            advanceRef.current()
-          }
-        }
-        document.body.appendChild(s)
-      }
+      loadYtApi()
     }
     return () => {
       cancelled = true
       stopYtPoll()
     }
-  }, [startYtPoll, stopYtPoll])
+  }, [loadYtApi, openYt, startYtPoll, stopYtPoll])
 
   // -----------------------------------------------------------------------
   // Crossfade machinery: ramp the active deck out while the idle deck ramps in.
-  const fadeIvRef = useRef<number | undefined>(undefined)
-  const fadingRef = useRef(false)
+  const fadeRef = useRef<number | undefined>(undefined) // interval of the running fade
+  const noFadeRef = useRef(false) // the next track wouldn't start: end this one plainly
+
+  const endFade = useCallback(() => {
+    clearInterval(fadeRef.current)
+    fadeRef.current = undefined
+  }, [])
 
   const cancelCrossfade = useCallback(() => {
-    if (fadeIvRef.current !== undefined) {
-      clearInterval(fadeIvRef.current)
-      fadeIvRef.current = undefined
-    }
-    fadingRef.current = false
+    endFade()
     try {
       idle().pause()
     } catch {
@@ -381,11 +454,42 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     // Restore the active deck to full (base) volume.
     active().volume = volRef.current / 100
-  }, [active, idle])
+  }, [active, endFade, idle])
+
+  // Every way playback can stop ends here, so nothing goes on showing a spinner
+  // or a pause button for a track that isn't playing.
+  const halt = useCallback(() => {
+    wantRef.current = false
+    radioAdvanceRef.current = false
+    setIsPlaying(false)
+    setIsBuffering(false)
+  }, [])
+
+  const blocked = useCallback(() => {
+    halt()
+    setError('Tap play once to allow audio, then it will work.')
+  }, [halt])
+
+  const startDeck = useCallback(
+    (a: HTMLAudioElement) => {
+      a.play().catch((err: any) => {
+        // A failed load is reported by the element's error event, and AbortError
+        // only means that the next track was loaded over this one.
+        if (err?.name === 'NotAllowedError' && a.paused && a === active()) blocked()
+      })
+    },
+    [active, blocked],
+  )
 
   const loadAndPlay = useCallback(
     (track: Track) => {
       cancelCrossfade()
+      stopYtPoll()
+      wantRef.current = true
+      startedRef.current = false
+      overRef.current = null
+      noFadeRef.current = false
+      radioAdvanceRef.current = false
       setError(null)
       setCurrentTrack(track)
       currentTrackRef.current = track
@@ -394,19 +498,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setIsBuffering(true)
 
       if (isIframeTrack(track)) {
-        try {
-          active().pause()
-        } catch {
-          /* noop */
-        }
-        const p = ytRef.current
-        if (p && ytReadyRef.current) {
-          p.loadVideoById(track.id)
-        } else {
-          pendingYtRef.current = track.id
-        }
+        active().pause()
+        pendingYtRef.current = track.id
+        openYt()
       } else {
-        stopYtPoll()
+        pendingYtRef.current = null
         if (ytRef.current && ytReadyRef.current) {
           try {
             ytRef.current.stopVideo()
@@ -416,26 +512,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
         const a = active()
         a.volume = volRef.current / 100
-        a.playbackRate = rateRef.current
-        a.src = track.streamUrl
-        a.play().catch((err: any) => {
-          // AbortError fires when we switch tracks before the previous load
-          // finishes — that's expected, not a real failure.
-          if (err?.name === 'AbortError') return
-          setIsBuffering(false)
-          setError(
-            err?.name === 'NotAllowedError'
-              ? 'Tap play once to allow audio, then it will work.'
-              : 'Could not play this track. Trying the next one may help.',
-          )
-        })
+        a.src = playUrl(track)
+        a.currentTime = 0 // or a seek the last track never got to would apply here
+        startDeck(a)
       }
     },
-    [active, cancelCrossfade, stopYtPoll],
+    [active, cancelCrossfade, openYt, startDeck, stopYtPoll],
   )
 
+  const userIdRef = useRef<string | null>(null)
+  userIdRef.current = user?.id ?? null
   const pushRecent = useCallback((track: Track) => {
-    recordPlay(track) // local timestamped log — feeds the recap and the mixes
+    recordPlay(track, userIdRef.current) // local timestamped log — feeds the recap and the mixes
     // A local file's stream URL is a path on this machine; it stays off the cloud.
     if (track.source !== 'local') cloudRecordPlay(track) // best-effort; no-op when signed out
     setRecent((prev) => {
@@ -458,27 +546,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return updated
     })
     // Listening stats: count this play + keep the track for the dashboard.
-    const s = statsRef.current
-    s.plays[track.id] = (s.plays[track.id] || 0) + 1
-    s.tracks[track.id] = track
-    const ids = Object.keys(s.tracks)
-    if (ids.length > 400) {
-      ids.sort((a, b) => (s.plays[a] || 0) - (s.plays[b] || 0))
-      // Drop the least-played tracks AND their play counts (previously only
-      // s.tracks was pruned, so s.plays leaked one key per track forever).
-      for (const id of ids.slice(0, ids.length - 400)) {
-        delete s.tracks[id]
-        delete s.plays[id]
-      }
+    countPlay(stats, track)
+    save(LS.stats, stats)
+  }, [stats])
+
+  // Called whenever sound actually starts, so also after a pause or a stall. The
+  // first time in a play is what records it: a track that never starts is not one.
+  const started = useCallback(() => {
+    wantRef.current = true
+    failsRef.current = 0
+    if (overRef.current) {
+      // Played again while the next track was being looked for.
+      overRef.current = null
+      radioAdvanceRef.current = false
     }
-    save(LS.stats, s)
-  }, [])
+    setIsPlaying(true)
+    setIsBuffering(false)
+    if (startedRef.current || !currentTrackRef.current) return
+    startedRef.current = true
+    setPlayId((n) => n + 1)
+    pushRecent(currentTrackRef.current)
+  }, [pushRecent])
 
   // Accumulate real listening time (wall-clock) while something is playing.
   useEffect(() => {
-    if (!isPlaying) return
+    if (!isPlaying || isBuffering) return
     const iv = setInterval(() => {
-      const s = statsRef.current
+      const s = stats
       s.listenedSec += 1
       const k = dayKey()
       s.daily[k] = (s.daily[k] || 0) + 1
@@ -493,22 +587,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     }, 1000)
     return () => {
-      save(LS.stats, statsRef.current)
+      save(LS.stats, stats)
       clearInterval(iv)
     }
-  }, [isPlaying])
-
-  // Sleep timer: pause when a timed sleep elapses.
-  useEffect(() => {
-    if (!sleep.endsAt) return
-    const iv = setInterval(() => {
-      if (sleepRef.current.endsAt && Date.now() >= sleepRef.current.endsAt) {
-        pauseAllRef.current()
-        setSleep({ endsAt: null, endOfTrack: false })
-      }
-    }, 1000)
-    return () => clearInterval(iv)
-  }, [sleep.endsAt])
+  }, [isPlaying, isBuffering, stats])
 
   // Auto-dismiss the error toast — otherwise a terminal failure (e.g. the last
   // track fails to load) leaves it stuck on screen forever, since it's only ever
@@ -520,7 +602,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [error])
 
   const getStats = useCallback((): PlayerStats => {
-    const s = statsRef.current
+    const s = stats
     const entries = Object.entries(s.plays) as [string, number][]
     const topSongs = entries
       .filter(([id]) => s.tracks[id])
@@ -536,7 +618,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6)
       .map(([artist, count]) => ({ artist, count }))
-    const totalPlays = entries.reduce((a, [, c]) => a + c, 0)
     const week: { label: string; sec: number }[] = []
     for (let i = 6; i >= 0; i--) {
       const d = new Date()
@@ -546,28 +627,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         sec: s.daily[dayKey(d)] || 0,
       })
     }
-    return { listenedSec: s.listenedSec, totalPlays, uniqueTracks: entries.length, topSongs, topArtists, week }
+    const { listenedSec, totalPlays, uniqueTracks } = s
+    return { listenedSec, totalPlays, uniqueTracks, topSongs, topArtists, week }
+  }, [stats])
+
+  const commitQueue = useCallback((list: Track[]) => {
+    queueRef.current = list
+    setQueue(list)
   }, [])
+  const commitUserQueue = useCallback((list: Track[]) => {
+    userQueueRef.current = list
+    setUserQueue(list)
+  }, [])
+  const standAt = useCallback((i: number, queued = false) => {
+    queuedRef.current = queued
+    indexRef.current = i
+    setIndex(i)
+  }, [])
+
+  // Move on to another place in the queue, leaving the current song for Previous
+  // to come back to. Call before the current track changes.
+  const moveTo = useCallback(
+    (i: number, queued = false) => {
+      const track = currentTrackRef.current
+      if (track && overRef.current !== 'failed') {
+        pastRef.current.push({ track, index: indexRef.current, queued: queuedRef.current })
+        if (pastRef.current.length > 60) pastRef.current.shift()
+      }
+      standAt(i, queued)
+    },
+    [standAt],
+  )
 
   const playAt = useCallback(
     (i: number) => {
       const q = queueRef.current
       if (i < 0 || i >= q.length) return
-      setIndex(i)
-      indexRef.current = i
+      moveTo(i)
       loadAndPlay(q[i])
-      pushRecent(q[i])
     },
-    [loadAndPlay, pushRecent],
+    [loadAndPlay, moveTo],
+  )
+  // A song from the user's own queue, dropping it and any before it from there.
+  const playQueued = useCallback(
+    (i: number) => {
+      const track = userQueueRef.current[i]
+      if (!track) return
+      commitUserQueue(userQueueRef.current.slice(i + 1))
+      moveTo(indexRef.current, true)
+      loadAndPlay(track)
+    },
+    [commitUserQueue, loadAndPlay, moveTo],
   )
 
   // Starting anything new abandons the radio that was running: a fetch still
   // in flight must not append its songs to a queue the user has moved on from.
+  // Previous stays within the new queue too.
   const resetRadio = useCallback(() => {
     radioTokenRef.current++
     radioActiveRef.current = false
     radioExtendedForRef.current = null
     radioAdvanceRef.current = false
+    pastRef.current = []
   }, [])
 
   const playTrack = useCallback(
@@ -579,14 +700,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         0,
         list.findIndex((t) => t.id === track.id),
       )
-      setQueue(list)
-      setIndex(idx)
-      queueRef.current = list
-      indexRef.current = idx
+      commitQueue(list)
+      standAt(idx)
       loadAndPlay(list[idx] ?? track)
-      pushRecent(track)
     },
-    [loadAndPlay, pushRecent, resetRadio],
+    [commitQueue, loadAndPlay, resetRadio, standAt],
   )
 
   const playContext = useCallback(
@@ -601,21 +719,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Append tracks to the END of the current context queue (used by playlist
   // import to stream in matches as they resolve, without interrupting playback).
   const appendToContext = useCallback((tracks: Track[]) => {
-    if (!tracks.length) return
-    setQueue((q) => {
-      const have = new Set(q.map((t) => t.id))
-      const fresh = tracks.filter((t) => t.id && !have.has(t.id))
-      if (!fresh.length) return q
-      const updated = [...q, ...fresh]
-      queueRef.current = updated
-      return updated
-    })
-  }, [])
+    const have = new Set(queueRef.current.map((t) => t.id))
+    const fresh = tracks.filter((t) => t.id && !have.has(t.id))
+    if (fresh.length) commitQueue([...queueRef.current, ...fresh])
+  }, [commitQueue])
 
   // Compute the next track WITHOUT advancing — used by crossfade to preload.
-  const peekNext = useCallback((): { track: Track; kind: 'user' | 'context'; idx: number } | null => {
+  const peekNext = useCallback((): Spot | null => {
     if (repeatRef.current === 'one') return null
-    if (userQueueRef.current.length) return { track: userQueueRef.current[0], kind: 'user', idx: 0 }
+    if (userQueueRef.current.length) {
+      return { track: userQueueRef.current[0], index: indexRef.current, queued: true }
+    }
     const q = queueRef.current
     if (!q.length) return null
     if (shuffleRef.current && q.length > 1) return null // random pick happens at advance
@@ -624,16 +738,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (repeatRef.current === 'all') i = 0
       else return null
     }
-    return { track: q[i], kind: 'context', idx: i }
+    return { track: q[i], index: i, queued: false }
   }, [])
 
-  const consumeUserQueueHead = useCallback(() => {
-    setUserQueue((uq) => {
-      const rest = uq.slice(1)
-      userQueueRef.current = rest
-      return rest
-    })
-  }, [])
+  // Playback no longer waits for the radio. If the last song is over, that is
+  // the end; if it was still playing, it goes on.
+  const stopWaiting = useCallback(() => {
+    if (overRef.current) return halt()
+    radioAdvanceRef.current = false
+    setIsBuffering(false)
+  }, [halt])
 
   // Song radio: add songs related to the CURRENT track to the end of the queue.
   //
@@ -649,52 +763,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const seed = currentTrackRef.current
       if (!seed || !canStartRadio(seed)) return
       const token = radioTokenRef.current
-      if (advance) radioAdvanceRef.current = true
+      if (advance) {
+        radioAdvanceRef.current = true
+        setIsBuffering(true)
+        if (overRef.current) setIsPlaying(false)
+      }
       if (radioLoadingTokenRef.current === token) return // already fetching for this queue
       // A background refill asks once per seed; an empty answer isn't re-asked
       // every time the index changes.
       if (!advance && radioExtendedForRef.current === seed.id) return
       radioExtendedForRef.current = seed.id
       radioLoadingTokenRef.current = token
-      if (advance) setIsBuffering(true)
-      try {
-        const exclude = new Set<string>([
-          ...queueRef.current.map((t) => t.id),
-          ...recentRef.current.slice(0, 30).map((t) => t.id),
-        ])
-        const recs = await recommendFor(seed, exclude)
-        if (radioTokenRef.current !== token) return
-        const base = queueRef.current
-        const have = new Set(base.map((t) => t.id))
-        const fresh = recs.filter((t) => t.id && !have.has(t.id))
-        if (fresh.length) {
-          const updated = [...base, ...fresh]
-          queueRef.current = updated
-          setQueue(updated)
-          if (!radioActiveRef.current) {
-            // A collection ran out and has turned into a radio.
-            radioActiveRef.current = true
-            setPlaySource({ kind: 'radio', label: seed.title })
-          }
+      const heard = [...queueRef.current, ...recentRef.current.slice(0, 30)]
+      const recs = await recommendFor(seed, heard).catch(() => [] as Track[])
+      if (radioLoadingTokenRef.current === token) radioLoadingTokenRef.current = null
+      if (radioTokenRef.current !== token) return
+      const have = new Set(queueRef.current.map((t) => t.id))
+      const fresh = recs.filter((t) => t.id && !have.has(t.id))
+      if (fresh.length) {
+        commitQueue([...queueRef.current, ...fresh])
+        if (!radioActiveRef.current) {
+          // A collection ran out and has turned into a radio.
+          radioActiveRef.current = true
+          setPlaySource({ kind: 'radio', label: seed.title })
         }
-        if (radioAdvanceRef.current) {
-          radioAdvanceRef.current = false
-          if (fresh.length) {
-            indexRef.current = base.length
-            setIndex(base.length)
-            loadAndPlay(queueRef.current[base.length])
-            pushRecent(queueRef.current[base.length])
-          } else {
-            setIsBuffering(false)
-          }
-        }
-      } catch {
-        if (radioTokenRef.current === token) setIsBuffering(false)
-      } finally {
-        if (radioLoadingTokenRef.current === token) radioLoadingTokenRef.current = null
       }
+      if (!radioAdvanceRef.current) return
+      // Songs queued or imported during the wait come before the new ones.
+      if (userQueueRef.current.length || queueRef.current.length > indexRef.current + 1) {
+        engineRef.current.advance()
+      } else stopWaiting()
     },
-    [loadAndPlay, pushRecent],
+    [commitQueue, stopWaiting],
   )
 
   const playRadio = useCallback(
@@ -704,16 +804,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const radio = canStartRadio(track)
       radioActiveRef.current = radio
       setPlaySource({ kind: radio ? 'radio' : 'collection', label: radio ? track.title : '' })
-      setQueue([track])
-      setIndex(0)
-      queueRef.current = [track]
-      indexRef.current = 0
+      commitQueue([track])
+      standAt(0)
       loadAndPlay(track)
-      pushRecent(track)
       // With autoplay off this is a single song: it plays and stops.
       if (radio && autoplayRef.current) void extendRadio(false)
     },
-    [extendRadio, loadAndPlay, pushRecent, resetRadio],
+    [commitQueue, extendRadio, loadAndPlay, resetRadio, standAt],
   )
 
   // Keep a radio topped up: fetch the next batch while a few songs remain, so
@@ -723,17 +820,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (queue.length - index <= 3) void extendRadio(false)
   }, [index, queue.length, extendRadio])
 
-  const next = useCallback(() => {
-    cancelCrossfade()
+  // Go on to whatever comes next. False when nothing does.
+  const advance = useCallback((): boolean => {
     if (userQueueRef.current.length) {
-      const head = userQueueRef.current[0]
-      consumeUserQueueHead()
-      loadAndPlay(head)
-      pushRecent(head)
-      return
+      playQueued(0)
+      return true
     }
     const q = queueRef.current
-    if (!q.length) return
+    if (!q.length) return false
     if (shuffleRef.current && q.length > 1) {
       // Smart shuffle: avoid songs played recently this session until the pool
       // is exhausted, so you don't hear the same few tracks on repeat.
@@ -752,25 +846,80 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       hist.push(r)
       if (hist.length > 60) hist.shift()
       playAt(r)
-      return
+      return true
     }
     let i = indexRef.current + 1
     if (i >= q.length) {
       if (repeatRef.current === 'all') i = 0
       else {
         // End of the queue — keep playing related songs if autoplay is on.
-        if (autoplayRef.current) void extendRadio(true)
-        return
+        const radio = autoplayRef.current && followRef.current === null
+        if (!radio || !canStartRadio(currentTrackRef.current)) return false
+        void extendRadio(true)
+        return true
       }
     }
     playAt(i)
-  }, [cancelCrossfade, consumeUserQueueHead, loadAndPlay, playAt, pushRecent, extendRadio])
+    return true
+  }, [playAt, playQueued, extendRadio])
+
+  const next = useCallback(() => {
+    cancelCrossfade()
+    advance()
+  }, [advance, cancelCrossfade])
+
+  const pause = useCallback(() => {
+    halt()
+    decks.forEach((d) => d.pause())
+    if (isIframeTrack(currentTrackRef.current)) {
+      try {
+        ytRef.current?.pauseVideo()
+      } catch {
+        /* noop */
+      }
+    }
+  }, [decks, halt])
+
+  const resume = useCallback(() => {
+    const t = currentTrackRef.current
+    if (!t) {
+      if (userQueueRef.current.length) next()
+      else if (queueRef.current.length) playAt(0)
+      return
+    }
+    // Neither player recovers from a failed load by being told to play.
+    if (overRef.current === 'failed') return loadAndPlay(t)
+    wantRef.current = true
+    if (isIframeTrack(t)) {
+      if (pendingYtRef.current) {
+        setIsBuffering(true)
+        openYt()
+        return
+      }
+      try {
+        ytRef.current?.playVideo()
+      } catch {
+        /* noop */
+      }
+      return
+    }
+    const a = active()
+    if (fadeRef.current !== undefined) {
+      // pause/resume both decks together mid-fade
+      idle().play().catch(() => {})
+      if (a.ended) return
+    }
+    startDeck(a)
+  }, [active, idle, loadAndPlay, next, openYt, playAt, startDeck])
 
   const seekTo = useCallback(
     (seconds: number) => {
-      if (!Number.isFinite(seconds)) return
-      cancelCrossfade()
       const t = currentTrackRef.current
+      if (!t || isLive(t) || overRef.current === 'failed' || !Number.isFinite(seconds)) return
+      cancelCrossfade()
+      // Going back into a song that ended, while the next is looked for, plays it.
+      const again = radioAdvanceRef.current && overRef.current === 'ended'
+      if (radioAdvanceRef.current) stopWaiting()
       if (isIframeTrack(t)) {
         try {
           ytRef.current?.seekTo(seconds, true)
@@ -780,6 +929,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       } else {
         active().currentTime = seconds
       }
+      if (again) resume()
       setProgress(seconds)
       // Resync the Discord progress bar (desktop only; no-op elsewhere).
       pushPresence(currentTrackRef.current, {
@@ -787,248 +937,217 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         positionSec: seconds,
       })
     },
-    [active, cancelCrossfade],
+    [active, cancelCrossfade, resume, stopWaiting],
   )
   const seek = seekTo
 
   const prev = useCallback(() => {
-    if (progressRef.current > 3) {
+    if (progressRef.current > 3 && !isLive(currentTrackRef.current)) {
       seekTo(0)
+      return
+    }
+    const back = pastRef.current.pop()
+    if (back) {
+      standAt(back.index, back.queued)
+      loadAndPlay(back.track)
       return
     }
     const q = queueRef.current
     if (!q.length) return
-    let i = indexRef.current - 1
+    let i = queuedRef.current ? indexRef.current : indexRef.current - 1
     if (i < 0) i = repeatRef.current === 'all' ? q.length - 1 : 0
-    playAt(i)
-  }, [playAt, seekTo])
+    standAt(i)
+    loadAndPlay(q[i])
+  }, [loadAndPlay, seekTo, standAt])
 
   // Begin a crossfade into the next track (audio-element tracks only).
   const beginCrossfade = useCallback(
-    (sel: { track: Track; kind: 'user' | 'context'; idx: number }) => {
-      if (fadingRef.current) return
-      const cf = crossfadeRef.current
-      if (cf <= 0) return
+    (sel: Spot) => {
       const a = active()
       const b = idle()
-      fadingRef.current = true
-      b.src = sel.track.streamUrl
-      b.currentTime = 0
+      b.src = playUrl(sel.track)
       b.volume = 0
-      b.playbackRate = rateRef.current
 
-      let id: number | undefined
-      let done = false
+      // Sized to what is left of this track, so the two ends meet.
+      const length = ((a.duration - a.currentTime) / a.playbackRate) * 1000
       let elapsed = 0 // ms of fade progressed (accumulated only while playing)
       let last = Date.now()
+      // The outgoing track has nothing more to play. Its clock can stop a moment
+      // before the fade is through, and then the fade must not wait for it.
+      const over = () => a.ended || !!a.error
 
-      // Tear down THIS fade's interval. We track the id locally (not just via
-      // fadeIvRef) so a stale interval can never keep firing after its ref was
-      // overwritten by a later fade.
-      const stop = () => {
-        if (id !== undefined) clearInterval(id)
-        if (fadeIvRef.current === id) fadeIvRef.current = undefined
-        fadingRef.current = false
-      }
-
-      b.play().catch(() => {
-        // The next deck couldn't start (dead/geo-blocked stream). Abort the fade
-        // and keep the current track playing at full volume instead of ramping
-        // it into silence — handleEnded will advance normally when it ends.
-        stop()
-        try {
-          b.pause()
-        } catch {
-          /* noop */
-        }
-        a.volume = volRef.current / 100
-      })
-
-      id = window.setInterval(() => {
-        // Cancelled elsewhere (track change / seek / unmount) — bail out.
-        if (!fadingRef.current || done) {
-          stop()
-          return
-        }
+      const id = window.setInterval(() => {
         const now = Date.now()
         const dt = now - last
         last = now
         // Freeze the fade while paused so pausing mid-fade doesn't silently
         // auto-advance to the next track.
-        if (a.paused) return
+        if (!wantRef.current) return
+        if (b.error) return giveUp()
         elapsed += dt
         const vol = volRef.current / 100 // honor live volume/mute changes
-        const frac = Math.min(1, elapsed / (cf * 1000))
+        const frac = over() ? 1 : Math.min(1, elapsed / length)
         a.volume = vol * (1 - frac)
         b.volume = vol * frac
         if (frac >= 1) {
-          done = true
-          stop()
-          try {
-            a.pause()
-          } catch {
-            /* noop */
-          }
+          endFade()
+          a.pause()
           activeRef.current ^= 1 // idle deck is now the active one
-          b.volume = vol
-          if (sel.kind === 'user') consumeUserQueueHead()
-          else {
-            setIndex(sel.idx)
-            indexRef.current = sel.idx
-          }
+          moveTo(sel.index, sel.queued)
+          if (sel.queued) commitUserQueue(userQueueRef.current.slice(1))
           setCurrentTrack(sel.track)
           currentTrackRef.current = sel.track
-          setProgress(0)
-          setDuration(sel.track.duration || 0)
-          pushRecent(sel.track)
+          setProgress(b.currentTime)
+          // A local file's length is only known to its deck.
+          setDuration(Number.isFinite(b.duration) ? b.duration : sel.track.duration || 0)
+          startedRef.current = false
+          startDeck(b) // in case it stopped by itself; does nothing while it plays
+          if (b.readyState > 2) engineRef.current.started()
+          else setIsBuffering(true)
         }
       }, 50)
-      fadeIvRef.current = id
+      fadeRef.current = id
+
+      // The next deck couldn't start (dead/geo-blocked stream). Abort the fade
+      // and keep the current track playing at full volume instead of ramping
+      // it into silence — it is then followed normally when it ends.
+      const giveUp = () => {
+        noFadeRef.current = true
+        cancelCrossfade()
+        if (over()) engineRef.current.ended()
+      }
+      b.play().catch(() => fadeRef.current === id && wantRef.current && giveUp())
     },
-    [active, idle, consumeUserQueueHead, pushRecent],
+    [active, cancelCrossfade, commitUserQueue, endFade, idle, moveTo, startDeck],
   )
 
   const togglePlay = useCallback(() => {
-    const t = currentTrackRef.current
-    if (!t) {
-      if (userQueueRef.current.length) next()
-      else if (queueRef.current.length) playAt(0)
-      return
-    }
-    if (isIframeTrack(t)) {
-      const p = ytRef.current
-      if (!p) return
-      const st = p.getPlayerState ? p.getPlayerState() : -1
-      if (st === window.YT?.PlayerState?.PLAYING) p.pauseVideo()
-      else p.playVideo()
-    } else {
-      const a = active()
-      if (fadingRef.current) {
-        // pause/resume both decks together mid-fade
-        if (a.paused) {
-          a.play().catch(() => {})
-          idle().play().catch(() => {})
-        } else {
-          a.pause()
-          idle().pause()
-        }
-        return
-      }
-      if (a.paused) a.play().catch(() => {})
-      else a.pause()
-    }
-  }, [active, idle, next, playAt])
+    if (wantRef.current) pause()
+    else resume()
+  }, [pause, resume])
 
-  // repeat-one / advance / sleep-end-of-track, shared by both engines.
-  const handleEnded = useCallback(() => {
-    if (fadingRef.current) return // crossfade is already handling the transition
+  const setPlaying = useCallback(
+    (on: boolean) => {
+      if (on === wantRef.current) return
+      if (!on) pause()
+      // Following a host, this is called on every beat. A track that can't play
+      // here waits for the host's next one instead of failing once a second.
+      else if (followRef.current === null || overRef.current !== 'failed') resume()
+    },
+    [pause, resume],
+  )
+
+  // What follows a track that ended or failed. False when nothing does.
+  const moveOn = useCallback((): boolean => {
     if (sleepRef.current.endOfTrack) {
       setSleep({ endsAt: null, endOfTrack: false })
-      setIsPlaying(false)
-      return
+      return false
     }
-    if (repeatRef.current === 'one') {
-      const t = currentTrackRef.current
-      if (isIframeTrack(t)) {
-        try {
-          ytRef.current?.seekTo(0, true)
-          ytRef.current?.playVideo()
-        } catch {
-          /* noop */
-        }
-      } else {
-        active().currentTime = 0
-        active().play().catch(() => {})
-      }
-      return
-    }
-    next()
-  }, [active, next])
-  useEffect(() => void (handleEndedRef.current = handleEnded), [handleEnded])
-  useEffect(() => void (advanceRef.current = next), [next])
+    // In a room the host picks the next one.
+    return followRef.current === null && advance()
+  }, [advance])
 
-  const pauseAllRef = useRef<() => void>(() => {})
+  // repeat-one / advance / sleep-end-of-track, shared by both engines.
+  const ended = useCallback(() => {
+    if (fadeRef.current !== undefined) return // crossfade is already handling the transition
+    overRef.current = 'ended'
+    startedRef.current = false // the same song again is another play
+    const again =
+      repeatRef.current === 'one' && followRef.current === null && !sleepRef.current.endOfTrack
+    if (again) {
+      seekTo(0)
+      resume()
+    } else if (!moveOn()) halt()
+  }, [halt, moveOn, resume, seekTo])
+
+  // The current track can't be played. Skip it, unless that keeps happening.
+  const failed = useCallback(
+    (why: string) => {
+      overRef.current = 'failed'
+      if (!wantRef.current) return // paused before it failed; playing tries again
+      failsRef.current++
+      const skipped = failsRef.current < MAX_FAILS && moveOn()
+      if (!skipped) {
+        failsRef.current = 0
+        halt()
+      }
+      // After moving on, which clears the message of the track before.
+      setError(skipped ? `${why} — skipping.` : `${why}.`)
+    },
+    [halt, moveOn],
+  )
+
   useEffect(() => {
-    pauseAllRef.current = () => {
-      try {
-        decks.forEach((d) => d.pause())
-      } catch {
-        /* noop */
+    engineRef.current = { started, ended, failed, blocked, halt, advance }
+  }, [started, ended, failed, blocked, halt, advance])
+
+  // Sleep timer: pause when a timed sleep elapses.
+  useEffect(() => {
+    if (!sleep.endsAt) return
+    const iv = setInterval(() => {
+      if (sleepRef.current.endsAt && Date.now() >= sleepRef.current.endsAt) {
+        setPlaying(false)
+        setSleep({ endsAt: null, endOfTrack: false })
       }
-      if (ytRef.current && isIframeTrack(currentTrackRef.current)) {
-        try {
-          ytRef.current.pauseVideo()
-        } catch {
-          /* noop */
-        }
+    }, 1000)
+    return () => clearInterval(iv)
+  }, [setPlaying, sleep.endsAt])
+
+  const followRoom = useCallback(
+    (r: number | null) => {
+      if (r !== null && followRef.current === null) {
+        cancelCrossfade()
+        if (radioAdvanceRef.current) stopWaiting()
       }
-      setIsPlaying(false)
-    }
-  }, [decks])
+      followRef.current = r
+      setFollowRate(r)
+    },
+    [cancelCrossfade, stopWaiting],
+  )
 
   // --- queue management ---------------------------------------------------
-  const addToQueue = useCallback((track: Track) => {
-    setUserQueue((uq) => {
-      const updated = [...uq, track]
-      userQueueRef.current = updated
-      return updated
-    })
-  }, [])
-  const removeFromQueue = useCallback((i: number) => {
-    setUserQueue((uq) => {
-      const updated = uq.filter((_, idx) => idx !== i)
-      userQueueRef.current = updated
-      return updated
-    })
-  }, [])
-  const moveInQueue = useCallback((from: number, to: number) => {
-    setUserQueue((uq) => {
-      if (from < 0 || from >= uq.length || to < 0 || to >= uq.length) return uq
-      const updated = uq.slice()
+  const addToQueue = useCallback(
+    (track: Track) => commitUserQueue([...userQueueRef.current, track]),
+    [commitUserQueue],
+  )
+  const removeFromQueue = useCallback(
+    (i: number) => commitUserQueue(userQueueRef.current.filter((_, idx) => idx !== i)),
+    [commitUserQueue],
+  )
+  const moveInQueue = useCallback(
+    (from: number, to: number) => {
+      const updated = userQueueRef.current.slice()
+      if (from < 0 || from >= updated.length || to < 0 || to >= updated.length) return
       const [it] = updated.splice(from, 1)
       updated.splice(to, 0, it)
-      userQueueRef.current = updated
-      return updated
-    })
-  }, [])
-  const clearQueue = useCallback(() => {
-    setUserQueue([])
-    userQueueRef.current = []
-  }, [])
-  const playUpNext = useCallback(
-    (kind: 'user' | 'context', i: number) => {
-      cancelCrossfade()
-      if (kind === 'user') {
-        const head = userQueueRef.current[i]
-        if (!head) return
-        const rest = userQueueRef.current.filter((_, idx) => idx > i)
-        setUserQueue(rest)
-        userQueueRef.current = rest
-        loadAndPlay(head)
-        pushRecent(head)
-      } else {
-        playAt(i)
-      }
+      commitUserQueue(updated)
     },
-    [cancelCrossfade, loadAndPlay, playAt, pushRecent],
+    [commitUserQueue],
+  )
+  const clearQueue = useCallback(() => commitUserQueue([]), [commitUserQueue])
+  const playUpNext = useCallback(
+    (kind: 'user' | 'context', i: number) => (kind === 'user' ? playQueued(i) : playAt(i)),
+    [playAt, playQueued],
   )
 
   // --- playback extras setters -------------------------------------------
-  const setRate = useCallback(
-    (r: number) => {
-      const clamped = Math.max(0.5, Math.min(2, r))
-      setRateState(clamped)
-      rateRef.current = clamped
-      save(LS.rate, clamped)
-      decks.forEach((d) => (d.playbackRate = clamped))
-      try {
-        ytRef.current?.setPlaybackRate(clamped)
-      } catch {
-        /* noop */
-      }
-    },
-    [decks],
-  )
+  const setRate = useCallback((r: number) => {
+    const clamped = Math.max(0.5, Math.min(2, r))
+    setRateState(clamped)
+    save(LS.rate, clamped)
+  }, [])
+  useEffect(() => {
+    speedRef.current = speed
+    decks.forEach((d) => {
+      d.defaultPlaybackRate = speed // what loading the next track resets it to
+      d.playbackRate = speed
+    })
+    try {
+      ytRef.current?.setPlaybackRate(speed)
+    } catch {
+      /* noop */
+    }
+  }, [decks, speed])
   const setCrossfade = useCallback((s: number) => {
     const clamped = Math.max(0, Math.min(12, Math.round(s)))
     setCrossfadeState(clamped)
@@ -1039,8 +1158,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSleep({ endsAt: Date.now() + min * 60_000, endOfTrack: false })
   }, [])
   const setSleepEndOfTrack = useCallback(() => {
+    cancelCrossfade() // this track is the last one, even if the next was fading in
     setSleep({ endsAt: null, endOfTrack: true })
-  }, [])
+  }, [cancelCrossfade])
   const clearSleep = useCallback(() => setSleep({ endsAt: null, endOfTrack: false }), [])
 
   const setAutoplay = useCallback((on: boolean) => {
@@ -1051,13 +1171,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setVolume = useCallback((v: number) => {
     const clamped = Math.max(0, Math.min(100, v))
+    // A drag is many small steps. What unmuting should bring back is the level
+    // before the first of them, not the last one above zero.
+    const now = Date.now()
+    if (now - volChangedRef.current > 500 && volLevelRef.current) {
+      volBeforeRef.current = volLevelRef.current
+    }
+    volChangedRef.current = now
     setVolumeState(clamped)
     volLevelRef.current = clamped
     setMuted(clamped === 0)
     save(LS.volume, clamped)
   }, [])
 
-  const toggleMute = useCallback(() => setMuted((m) => !m), [])
+  const toggleMute = useCallback(() => {
+    if (volLevelRef.current) setMuted((m) => !m)
+    else setVolume(volBeforeRef.current)
+  }, [setVolume])
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), [])
   const cycleRepeat = useCallback(
     () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
@@ -1065,68 +1195,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   )
 
   const isLiked = useCallback((id: string) => liked.some((t) => t.id === id), [liked])
-  const toggleLike = useCallback((track: Track) => {
-    setLiked((prev) => {
-      const exists = prev.some((t) => t.id === track.id)
-      const updated = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev]
-      save(LS.liked, updated)
-      // Mirror to the cloud (best-effort; no-ops when signed out).
-      if (track.source !== 'local') {
-        if (exists) cloudRemoveLike(track.id)
-        else cloudAddLike(track)
-      }
-      return updated
-    })
-  }, [])
-
-  // Sync liked songs with the account: on sign-in, import any local likes once,
-  // then load the cloud library; on sign-out, fall back to the local mirror.
-  const importedForRef = useRef<string | null>(null)
-  const prevEmailRef = useRef<string | null>(null)
+  useEffect(() => resyncWhenBack(likes), [])
+  useEffect(() => followOtherTabs(LS_LIKED_META, loadLikes), [])
   useEffect(() => {
-    let cancelled = false
-    const email = user?.email ?? null
-    // True only on a signed-in → signed-out transition (not the initial load).
-    const justSignedOut = !email && !!prevEmailRef.current
-    prevEmailRef.current = email
-    if (!email) {
-      importedForRef.current = null
-      if (justSignedOut) {
-        // Clear the previous account's mirrored likes so they don't get treated
-        // as "local likes" and imported into whoever signs in next.
-        setLiked([])
-        save(LS.liked, [])
-      } else {
-        setLiked(load(LS.liked, []))
-      }
-      return
-    }
-    ;(async () => {
-      if (importedForRef.current !== email) {
-        const local = load<Track[]>(LS.liked, []).filter((t) => t.source !== 'local')
-        if (local.length) await cloudImportLikes(local)
-        importedForRef.current = email
-      }
-      const cloud = await cloudFetchLikes()
-      if (cancelled) return
-      // Liked local files never went to the cloud, so the cloud list alone would
-      // silently drop them — keep them alongside it.
-      const merged = [...load<Track[]>(LS.liked, []).filter((t) => t.source === 'local'), ...cloud]
-      setLiked(merged)
-      save(LS.liked, merged)
-    })()
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.email])
+    if (user) likes.setUser(user.id)
+    else if (signedOut) likes.setUser(null)
+  }, [user?.id, signedOut])
 
   // Apply volume / mute to the active deck + IFrame (skip while crossfading,
   // where the fade interval owns the deck volumes).
   useEffect(() => {
     const v = muted ? 0 : volume
     volRef.current = v
-    if (!fadingRef.current) active().volume = v / 100
+    if (fadeRef.current === undefined) active().volume = v / 100
     if (ytRef.current && ytReadyRef.current) {
       try {
         ytRef.current.setVolume(v)
@@ -1136,16 +1217,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [active, volume, muted])
 
-  // Wire up <audio> events for BOTH decks; ignore events from the idle deck.
+  // Wire up <audio> events for BOTH decks; ignore events from the idle deck, and
+  // the last ones of a deck that has made way for a YouTube track.
   useEffect(() => {
     const cleanups = decks.map((a) => {
-      const isActive = () => a === decks[activeRef.current]
+      const isActive = () =>
+        a === decks[activeRef.current] && !isIframeTrack(currentTrackRef.current)
       const onTime = () => {
         if (!isActive()) return
         setProgress(a.currentTime)
         // crossfade trigger: start fading near the end of an audio-el track
         if (
-          !fadingRef.current &&
+          fadeRef.current === undefined &&
+          !noFadeRef.current &&
+          wantRef.current &&
+          followRef.current === null &&
+          !sleepRef.current.endOfTrack &&
           crossfadeRef.current > 0 &&
           isAudioElTrack(currentTrackRef.current) &&
           a.duration &&
@@ -1155,28 +1242,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           if (sel && isAudioElTrack(sel.track)) beginCrossfade(sel)
         }
       }
-      const onMeta = () => isActive() && setDuration(a.duration || 0)
-      const onPlay = () => {
-        if (!isActive()) return
-        setIsPlaying(true)
-        setIsBuffering(false)
-      }
-      const onPause = () => isActive() && !fadingRef.current && setIsPlaying(false)
-      const onWaiting = () => isActive() && setIsBuffering(true)
-      const onPlaying = () => isActive() && setIsBuffering(false)
-      const onEnded = () => isActive() && handleEndedRef.current()
+      // A live station's length is infinite; the app shows it as having none.
+      const onMeta = () => isActive() && setDuration(Number.isFinite(a.duration) ? a.duration : 0)
+      // The browser itself can pause a deck. One that ended reports a pause too.
+      const onPause = () => isActive() && a.paused && !a.ended && pause()
+      const onWaiting = () => isActive() && wantRef.current && setIsBuffering(true)
+      const onPlaying = () => isActive() && !a.paused && engineRef.current.started()
+      const onEnded = () => isActive() && engineRef.current.ended()
       const onError = () => {
-        if (!isActive()) return
-        // Suppress only for IFrame (Data-API) tracks, which don't use <audio>.
-        if (!isIframeTrack(currentTrackRef.current)) {
-          setIsBuffering(false)
-          setError('This track failed to load.')
-        }
+        if (!isActive() || !a.error || fadeRef.current !== undefined) return
+        engineRef.current.failed('This track failed to load')
       }
       a.addEventListener('timeupdate', onTime)
       a.addEventListener('loadedmetadata', onMeta)
       a.addEventListener('durationchange', onMeta)
-      a.addEventListener('play', onPlay)
       a.addEventListener('pause', onPause)
       a.addEventListener('waiting', onWaiting)
       a.addEventListener('playing', onPlaying)
@@ -1186,7 +1265,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         a.removeEventListener('timeupdate', onTime)
         a.removeEventListener('loadedmetadata', onMeta)
         a.removeEventListener('durationchange', onMeta)
-        a.removeEventListener('play', onPlay)
         a.removeEventListener('pause', onPause)
         a.removeEventListener('waiting', onWaiting)
         a.removeEventListener('playing', onPlaying)
@@ -1195,7 +1273,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     })
     return () => cleanups.forEach((c) => c())
-  }, [decks, beginCrossfade, peekNext])
+  }, [decks, beginCrossfade, pause, peekNext])
 
   // Media Session API — OS-level media keys & lockscreen controls.
   useEffect(() => {
@@ -1210,11 +1288,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : [],
       })
     }
-    ms.setActionHandler('play', () => togglePlay())
-    ms.setActionHandler('pause', () => togglePlay())
+    ms.setActionHandler('play', () => setPlaying(true))
+    ms.setActionHandler('pause', () => setPlaying(false))
     ms.setActionHandler('nexttrack', () => next())
     ms.setActionHandler('previoustrack', () => prev())
-  }, [currentTrack, togglePlay, next, prev])
+  }, [currentTrack, setPlaying, next, prev])
 
   // Windows taskbar mini-player (desktop app only). Keeps the play/pause glyph
   // and the hover tooltip in step with the bar, and lets the thumbnail's own
@@ -1250,9 +1328,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
+      const input = el instanceof HTMLInputElement ? el.type : ''
       const typing =
-        el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+        (input && input !== 'range' && input !== 'checkbox') ||
+        el.tagName === 'TEXTAREA' ||
+        el.isContentEditable
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return
+      // A focused slider keeps its arrow keys, and a checkbox its Space.
+      if (input === 'range' && e.code.startsWith('Arrow')) return
+      if (input === 'checkbox' && e.code === 'Space') return
       switch (e.code) {
         case 'Space':
           e.preventDefault()
@@ -1293,14 +1377,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           break
         case 'KeyL': {
           const t = currentTrackRef.current
-          if (t) toggleLike(t)
+          if (t) likes.toggle(t)
           break
         }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, seekTo, setVolume, next, prev, toggleMute, toggleShuffle, cycleRepeat, toggleLike])
+  }, [togglePlay, seekTo, setVolume, next, prev, toggleMute, toggleShuffle, cycleRepeat])
 
   const value: PlayerContextValue = {
     currentTrack,
@@ -1324,12 +1408,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     sleep,
     canTuneAudio: isAudioElTrack(currentTrack),
     autoplay,
+    playId,
+    live: isLive(currentTrack),
+    following: followRate !== null,
     playSource,
     playTrack,
     playRadio,
     playContext,
     appendToContext,
     togglePlay,
+    setPlaying,
     next,
     prev,
     seek,
@@ -1337,7 +1425,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
-    toggleLike,
+    toggleLike: likes.toggle,
+    likeAll: likes.add,
     isLiked,
     getStats,
     addToQueue,
@@ -1351,6 +1440,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSleepEndOfTrack,
     clearSleep,
     setAutoplay,
+    followRoom,
   }
 
   return (

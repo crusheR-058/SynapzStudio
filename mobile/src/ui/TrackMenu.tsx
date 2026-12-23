@@ -9,19 +9,14 @@
 // it loses the context of which track you were on.
 
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
 import { Heart, ListMusic, ListPlus, Plus, Trash2 } from 'lucide-react-native'
 import type { Track } from '@core/types'
-import {
-  cloudAddToPlaylist,
-  cloudFetchPlaylists,
-  cloudRemoveFromPlaylist,
-  type CloudPlaylist,
-} from '@core/cloud'
 import { useAuth } from '../lib/auth'
 import { useLikes } from '../lib/likes'
 import { usePlayer } from '../lib/player'
+import { usePlaylists } from '../lib/playlists'
 import { Txt } from './Txt'
 import { color, radius, space } from './theme'
 
@@ -30,20 +25,18 @@ export function TrackMenu({
   onClose,
   /** Set when the sheet is opened from inside a playlist, enabling removal. */
   removeFrom,
-  onRemoved,
 }: {
   /** null closes the sheet — the caller holds the selected track. */
   track: Track | null
   onClose: () => void
   removeFrom?: { id: string; name: string }
-  onRemoved?: (trackId: string) => void
 }) {
   const { isLiked, toggle } = useLikes()
   const { user } = useAuth()
   const { playNext } = usePlayer()
   const [picking, setPicking] = useState(false)
-  const [playlists, setPlaylists] = useState<CloudPlaylist[] | null>(null)
-  const [saved, setSaved] = useState<string | null>(null)
+  const { playlists, addTracks, removeTrack, sync } = usePlaylists()
+  const [saved, setSaved] = useState<{ id: string; added: number } | null>(null)
 
   // Reset the sub-step whenever a different track opens the sheet, or the
   // picker stays open from the last one.
@@ -54,27 +47,18 @@ export function TrackMenu({
     }
   }, [track])
 
-  const openPicker = async () => {
+  const openPicker = () => {
     setPicking(true)
-    if (playlists) return
-    try {
-      setPlaylists(await cloudFetchPlaylists())
-    } catch {
-      setPlaylists([])
-    }
+    // One made on another device should be in the list too.
+    void sync()
   }
 
-  const addTo = async (playlist: CloudPlaylist) => {
-    if (!track) return
-    setSaved(playlist.id)
-    try {
-      await cloudAddToPlaylist(playlist.id, track)
-      // Leave the confirmation on screen briefly so the tap registers visually
-      // rather than the sheet vanishing instantly.
-      setTimeout(onClose, 550)
-    } catch {
-      setSaved(null)
-    }
+  const addTo = (id: string) => {
+    if (!track || saved) return
+    setSaved({ id, added: addTracks(id, [track]) })
+    // Leave the confirmation on screen briefly so the tap registers visually
+    // rather than the sheet vanishing instantly.
+    setTimeout(onClose, 550)
   }
 
   const liked = track ? isLiked(track.id) : false
@@ -105,9 +89,7 @@ export function TrackMenu({
               <Txt variant="micro" tone="dim">
                 ADD TO PLAYLIST
               </Txt>
-              {playlists === null ? (
-                <ActivityIndicator color={color.accent} style={{ paddingVertical: space.lg }} />
-              ) : playlists.length === 0 ? (
+              {playlists.length === 0 ? (
                 <Txt variant="caption" tone="dim" style={{ paddingVertical: space.md }}>
                   No playlists yet — create one in your Library.
                 </Txt>
@@ -117,7 +99,7 @@ export function TrackMenu({
                     <Pressable
                       key={p.id}
                       style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-                      onPress={() => addTo(p)}
+                      onPress={() => addTo(p.id)}
                       accessibilityRole="button"
                       accessibilityLabel={`Add to ${p.name}`}
                     >
@@ -125,9 +107,9 @@ export function TrackMenu({
                       <Txt variant="bodyMed" style={{ flex: 1 }} numberOfLines={1}>
                         {p.name}
                       </Txt>
-                      {saved === p.id && (
+                      {saved?.id === p.id && (
                         <Txt variant="caption" tone="accent">
-                          Added
+                          {saved.added ? 'Added' : 'Already added'}
                         </Txt>
                       )}
                     </Pressable>
@@ -168,13 +150,9 @@ export function TrackMenu({
               {removeFrom && (
                 <Pressable
                   style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-                  onPress={async () => {
-                    if (!track) return
-                    // Tell the parent first so the row disappears immediately;
-                    // waiting on the network makes the tap feel broken.
-                    onRemoved?.(track.id)
+                  onPress={() => {
+                    if (track) removeTrack(removeFrom.id, track.id)
                     onClose()
-                    await cloudRemoveFromPlaylist(removeFrom.id, track.id).catch(() => {})
                   }}
                   accessibilityRole="button"
                 >

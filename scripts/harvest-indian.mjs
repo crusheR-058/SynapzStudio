@@ -19,10 +19,12 @@
  *       node scripts/harvest-indian.mjs --limit 3  (smoke test)
  * Playback goes through the IFrame player by video id, so this costs ZERO
  * YouTube API quota at runtime. Re-run to refresh; do NOT hand-edit the output.
+ * A smoke test, or a run where any search failed, keeps the committed file and
+ * writes its result to the temp folder.
  */
 import { execFile } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { saveCatalog } from './save-catalog.mjs'
 
 const ROOT = process.cwd()
 const YTDLP = path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
@@ -155,6 +157,8 @@ async function search(query, n) {
   return (JSON.parse(out).entries || []).filter(Boolean)
 }
 
+let failed = 0 // searches that threw
+
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
 
 async function harvestArtist(name, lang, seen) {
@@ -176,12 +180,14 @@ async function harvestArtist(name, lang, seen) {
   try {
     take(await search(`${name} songs`, PER_ARTIST))
   } catch (e) {
+    failed++
     console.warn(`  ! "${name}" songs search failed: ${e.message}`)
   }
   if (rows.length < 25) {
     try {
       take(await search(`${name} hit songs audio jukebox`, PER_ARTIST))
     } catch (e) {
+      failed++
       console.warn(`  ! "${name}" backup search failed: ${e.message}`)
     }
   }
@@ -294,9 +300,9 @@ export function indianArtistsByScene(scene: string) {
   return INDIAN_ARTISTS.filter((a) => a.scene === scene)
 }
 `
-  writeFileSync(OUT, out, 'utf8')
+  const file = saveCatalog(OUT, out, { songs: all.length, failed, smokeTest: !!argLimit })
   const mins = ((Date.now() - started) / 60000).toFixed(1)
-  console.log(`\nWrote ${OUT}`)
+  console.log(`\nWrote ${file}`)
   console.log(`${all.length} tracks · ${artists.length} artists · ${langs.length} scenes · ${mins} min`)
   const thin = artists.filter((a) => perArtist[a] < 10)
   if (thin.length) console.log(`thin (<10 songs): ${thin.join(', ')}`)

@@ -57,14 +57,16 @@ function Chat() {
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
 
+  // By id, not by count: a full log drops a line for every one it gains.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length])
+  }, [messages[messages.length - 1]?.id])
 
-  const submit = () => {
+  const submit = async () => {
     if (!text.trim()) return
-    sendChat(text)
     setText('')
+    // Hand back what could not be sent, unless something new is being typed.
+    if (!(await sendChat(text))) setText((now) => now || text)
   }
 
   return (
@@ -95,7 +97,8 @@ function Chat() {
           onKeyDown={(e) => {
             // Keep the player's single-key shortcuts from firing while typing.
             e.stopPropagation()
-            if (e.key === 'Enter') submit()
+            // Enter also confirms a word in Japanese or Chinese input.
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
           }}
           placeholder="Message the room"
           maxLength={300}
@@ -140,9 +143,9 @@ function Requests() {
     }
   }, [q])
 
-  const ask = (t: Track) => {
-    requestSong(t)
+  const ask = async (t: Track) => {
     setSent((s) => new Set(s).add(t.id))
+    if (!(await requestSong(t))) setSent((s) => new Set([...s].filter((id) => id !== t.id)))
   }
 
   return (

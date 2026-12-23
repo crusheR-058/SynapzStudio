@@ -1,4 +1,5 @@
 import type { Track } from './types'
+import { isSameSong, sameArtist, withoutNoise, type Credit } from './songmatch'
 
 export interface SyncedLine {
   time: number // seconds
@@ -16,30 +17,39 @@ interface LrclibRow {
   syncedLyrics: string | null
   plainLyrics: string | null
   instrumental: boolean
-  artistName?: string
-  trackName?: string
+  artistName: string
+  trackName: string
+  duration?: number
 }
 
 const API = 'https://lrclib.net/api'
 const cache = new Map<string, Lyrics | null>()
 
 // YouTube/Audius titles carry a lot of noise ("(Official Video)", "[4K]",
-// "| T-Series", "Lyrical", "feat. …"). Strip it so lrclib can match.
-function cleanTitle(raw: string): string {
-  return raw
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\{[^}]*\}/g, ' ')
-    .replace(
-      /\b(official|video|audio|lyrical?|lyrics?|full\s*song|hd|4k|mv|m\/v|visuali[sz]er|live|remaster(ed)?|reprise|cover|slowed|reverb|extended|version|vevo)\b/gi,
-      ' ',
-    )
-    .replace(/\bfeat\.?\b.*$/i, ' ')
-    .replace(/\bft\.?\b.*$/i, ' ')
-    .replace(/\s*[|•·–—].*$/, ' ') // trailing " | Artist", " – Movie", etc.
-    .replace(/["'’]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+// "| T-Series", "Lyrical", "feat. …"). Strip it so lrclib can match, and return
+// the pieces between dashes: ["Queen", "Bohemian Rhapsody"].
+function titleParts(raw: string): string[] {
+  const clean = raw.replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g, ' ').replace(/["'’]/g, '')
+  // Only the first piece that says something: after it come " | Artist", " | Movie", etc.
+  for (const piece of clean.split(/[|•·]/)) {
+    const parts = piece
+      .split(/[–—]|\s-+\s|:\s/)
+      .map((p) => withoutNoise(p.replace(/\s(feat|ft)\b.*$/i, '').replace(/\s+/g, ' ')))
+      .filter(Boolean)
+    if (parts.length) return parts
+  }
+  // A song can be called "Video", or have its whole title in brackets.
+  return [raw.trim()]
+}
+
+/** The {title, artist} pairs a track's song may be filed under, likeliest first. */
+export function lyricsCredits(track: Track): Credit[] {
+  const artist = cleanArtist(track.artist)
+  const [left, right] = titleParts(track.title)
+  if (!right || sameArtist(right, artist)) return [{ title: left, artist }]
+  const named = { title: right, artist: left }
+  // On anyone else's channel it is either "Artist - Song" or "Song - Film".
+  return sameArtist(left, artist) ? [named] : [named, { title: left, artist }]
 }
 
 function cleanArtist(raw: string): string {
@@ -82,55 +92,72 @@ function toLyrics(row: LrclibRow | null): Lyrics | null {
   }
 }
 
+/** Null when lrclib has no such song. Throws when it could not be asked. */
 async function getJson<T>(url: string, timeoutMs = 12000): Promise<T | null> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(url, { signal: ctrl.signal })
-    if (!res.ok) return null
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`lrclib ${res.status}`)
     return (await res.json()) as T
-  } catch {
-    return null
   } finally {
     clearTimeout(timer)
   }
 }
 
-function pickRow(rows: LrclibRow[] | null): LrclibRow | null {
-  if (!rows || !rows.length) return null
-  return rows.find((r) => r.syncedLyrics) || rows.find((r) => r.plainLyrics) || rows[0]
+/** The best search result that is this very song, whatever else came back. */
+export function pickRow(rows: LrclibRow[], track: Track): LrclibRow | null {
+  const same = rows.filter((r) => isSameSong({ title: r.trackName, artist: r.artistName }, track))
+  const inTime = same.filter(
+    (r) => !r.duration || !track.duration || Math.abs(r.duration - track.duration) <= 10,
+  )
+  const plain = same.find((r) => r.plainLyrics)
+  return (
+    inTime.find((r) => r.syncedLyrics) ||
+    // Another recording has the same words, but its timing would run off.
+    (plain && { ...plain, syncedLyrics: null }) ||
+    inTime.find((r) => r.instrumental) ||
+    null
+  )
 }
 
 /** Fetch the best available lyrics for a track (synced preferred). Cached. */
 export async function fetchLyrics(track: Track): Promise<Lyrics | null> {
   if (cache.has(track.id)) return cache.get(track.id)!
 
-  const title = cleanTitle(track.title)
-  const artist = cleanArtist(track.artist)
+  let failed = false
+  const ask = <T>(path: string) =>
+    getJson<T>(`${API}/${path}`).catch(() => {
+      failed = true
+      return null
+    })
 
   // 1) Exact get (best, duration-aware match).
-  const params = new URLSearchParams({ artist_name: artist, track_name: title })
-  if (track.duration) params.set('duration', String(Math.round(track.duration)))
-  let row = await getJson<LrclibRow>(`${API}/get?${params.toString()}`)
+  const exact = await Promise.all(
+    lyricsCredits(track).map((c) => {
+      const params = new URLSearchParams({ artist_name: c.artist, track_name: c.title })
+      if (track.duration) params.set('duration', String(Math.round(track.duration)))
+      return ask<LrclibRow>(`get?${params.toString()}`)
+    }),
+  )
+  let row = exact.find(Boolean) ?? null
 
-  // 2) Search fallbacks — fire both queries in parallel and prefer synced.
+  // 2) Search fallbacks, in parallel. The channel is often a label rather than
+  // the artist, so the title is also searched without it.
   if (!row) {
-    const queries = [...new Set([`${title} ${artist}`.trim(), title].filter(Boolean))]
+    const title = titleParts(track.title).join(' ')
     const results = await Promise.all(
-      queries.map((q) => getJson<LrclibRow[]>(`${API}/search?q=${encodeURIComponent(q)}`)),
+      [`${title} ${cleanArtist(track.artist)}`, title].map((q) =>
+        ask<LrclibRow[]>(`search?q=${encodeURIComponent(q)}`),
+      ),
     )
-    for (const rows of results) {
-      const r = pickRow(rows)
-      if (r?.syncedLyrics) {
-        row = r
-        break
-      }
-      if (r && !row) row = r
-    }
+    row = pickRow(results.flatMap((rows) => rows ?? []), track)
   }
 
   const result = toLyrics(row)
-  cache.set(track.id, result)
+  // "No lyrics" is worth remembering only when lrclib said so.
+  if (result || !failed) cache.set(track.id, result)
   return result
 }
 
@@ -168,47 +195,46 @@ export function hasDevanagari(s: string): boolean {
  * Leaves non-Devanagari text untouched. Never throws.
  */
 export function romanize(input: string): string {
-  if (!input || !hasDevanagari(input)) return input
-  try {
-    const chars = [...input]
-    let out = ''
-    for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i]
-      if (DV_CONS[ch]) {
-        let base = DV_CONS[ch]
-        // consonant + nukta (foreign sounds: z, f, q…)
-        if (chars[i + 1] === NUKTA && DV_NUKTA[ch]) {
-          base = DV_NUKTA[ch]
-          i++
-        }
-        const nxt = chars[i + 1]
-        if (nxt && DV_MATRA[nxt]) {
-          out += base + DV_MATRA[nxt]
-          i++
-        } else if (nxt === VIRAMA) {
-          out += base
-          i++
-        } else {
-          out += base + 'a'
-        }
-      } else if (DV_VOWEL[ch]) {
-        out += DV_VOWEL[ch]
-      } else if (DV_SIGN[ch]) {
-        out += DV_SIGN[ch]
-      } else if (DV_DIGIT[ch]) {
-        out += DV_DIGIT[ch]
-      } else if (ch === VIRAMA || ch === NUKTA || ch === 'ऽ') {
-        /* skip standalone marks */
-      } else {
-        out += ch
+  return input.replace(/[ऀ-ॿ]+/g, romanizeRun)
+}
+
+function romanizeRun(run: string): string {
+  // NFD splits the one-character ड़, ज़, फ़… into the letter and its nukta.
+  const chars = [...run.normalize('NFD')]
+  let out = ''
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]
+    if (DV_CONS[ch]) {
+      let base = DV_CONS[ch]
+      // consonant + nukta (foreign sounds: z, f, q…)
+      if (chars[i + 1] === NUKTA) {
+        base = DV_NUKTA[ch] || base
+        i++
       }
+      const nxt = chars[i + 1]
+      if (nxt && DV_MATRA[nxt]) {
+        out += base + DV_MATRA[nxt]
+        i++
+      } else if (nxt === VIRAMA) {
+        out += base
+        i++
+      } else {
+        out += base + 'a'
+      }
+    } else if (DV_VOWEL[ch]) {
+      out += DV_VOWEL[ch]
+    } else if (DV_SIGN[ch]) {
+      out += DV_SIGN[ch]
+    } else if (DV_DIGIT[ch]) {
+      out += DV_DIGIT[ch]
+    } else if (ch === VIRAMA || ch === NUKTA || ch === 'ऽ') {
+      /* skip standalone marks */
+    } else {
+      out += ch
     }
-    // light schwa-deletion: drop a trailing inherent 'a' at word ends
-    out = out.replace(/([bcdfghjklmnpqrstvwxz])a\b/g, '$1')
-    return out.replace(/\s+/g, ' ')
-  } catch {
-    return input
   }
+  // light schwa-deletion: drop a trailing inherent 'a' at word ends
+  return out.replace(/([bcdfghjklmnpqrstvwxz])a\b/g, '$1')
 }
 
 /** Index of the active synced line for a given playback time. -1 if none yet. */

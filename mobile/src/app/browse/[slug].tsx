@@ -4,11 +4,12 @@
 
 import { useEffect, useState } from 'react'
 import { FlatList, Pressable, View, StyleSheet, ActivityIndicator } from 'react-native'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronLeft, Shuffle } from 'lucide-react-native'
 import type { Track } from '@core/types'
 import { loadTracks, type CatalogName } from '../../lib/catalog'
+import { goBack } from '../../lib/nav'
 import { usePlayer } from '../../lib/player'
 import { TrackMenu } from '../../ui/TrackMenu'
 import { TrackRow } from '../../ui/TrackRow'
@@ -27,7 +28,6 @@ export default function BrowseScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>()
   const name = (slug ?? 'bollywood') as CatalogName
   const insets = useSafeAreaInsets()
-  const router = useRouter()
   const { playTrack, track: current } = usePlayer()
   const [tracks, setTracks] = useState<Track[] | null>(null)
   const [menuFor, setMenuFor] = useState<Track | null>(null)
@@ -42,7 +42,7 @@ export default function BrowseScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
       <View style={styles.bar}>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Go back">
+        <Pressable onPress={goBack} hitSlop={12} accessibilityLabel="Go back">
           <ChevronLeft size={24} color={color.text} />
         </Pressable>
         <Txt variant="section">{TITLES[name] ?? 'Browse'}</Txt>
@@ -63,7 +63,7 @@ export default function BrowseScreen() {
           initialNumToRender={12}
           windowSize={9}
           removeClippedSubviews
-          contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + space.xxl }}
+          contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + insets.bottom + space.xxl }}
           ListHeaderComponent={
             tracks.length ? (
               <View style={styles.actions}>

@@ -31,6 +31,7 @@ await mkdir(OUT, { recursive: true })
 await mkdir(TMP, { recursive: true })
 
 const manifest = []
+const contents = [] // a hash of each catalogue
 
 for (const src of SOURCES) {
   // Bundle rather than transform: the catalogue modules import ./types, and a
@@ -66,6 +67,7 @@ for (const src of SOURCES) {
     bytes: Buffer.byteLength(json),
     gzip: gz,
   })
+  contents.push(hash(json))
   console.log(
     `${src.file.padEnd(10)} ${String(tracks.length).padStart(5)} tracks  ` +
       `${mb(Buffer.byteLength(json))} raw  ${mb(gz)} gzipped`,
@@ -75,7 +77,7 @@ for (const src of SOURCES) {
 // A version stamp lets the client cache aggressively and still notice a refresh.
 // Sourced from the content itself, not a timestamp: re-running the export with
 // unchanged catalogues must not invalidate every client's cache.
-const version = hash(manifest.map((m) => `${m.name}:${m.tracks}:${m.bytes}`).join('|'))
+const version = hash(contents.join('|'))
 await writeFile(path.join(OUT, 'index.json'), JSON.stringify({ version, catalogs: manifest }, null, 2))
 
 await rm(TMP, { recursive: true, force: true })

@@ -18,7 +18,9 @@ let retryTimer = null
 
 // We coalesce bursts (rapid skip/seek) into a single Discord update. Discord
 // rate-limits SET_ACTIVITY to ~5 / 20s, so a trailing debounce keeps us safe.
-let pending = null // { kind: 'set', activity } | { kind: 'clear' }
+// The latest job is kept after it is sent, so a restarted Discord can be told again.
+let latest = null // { kind: 'set', activity } | { kind: 'clear' }
+let sent = false // the connected Discord already has `latest`
 let flushTimer = null
 const DEBOUNCE_MS = 700
 
@@ -34,29 +36,43 @@ function scheduleRetry() {
   }, 10_000)
 }
 
+// The connection is gone, or never came up. Drop the client and try again later.
+function lost(gone, why) {
+  if (gone !== client) return
+  log(why)
+  client = null
+  ready = connecting = sent = false
+  void release(gone)
+  scheduleRetry()
+}
+
+// The library's REST client keeps two timers running, and through them the whole
+// client in memory, even after destroy().
+function release(old) {
+  old.rest.clearHashSweeper()
+  old.rest.clearHandlerSweeper()
+  return old.destroy().catch(() => {})
+}
+
 function connect(id) {
   clientId = id || clientId
   if (!clientId) return
   if (connecting || ready) return
   connecting = true
 
-  client = new Client({ clientId })
-  client.on('ready', () => {
+  const next = new Client({ clientId })
+  client = next
+  next.on('ready', () => {
+    if (next !== client) return
     connecting = false
     ready = true
     log('connected as', client.user?.username)
     flush() // apply whatever the renderer asked for while we were connecting
   })
-  client.on('disconnected', () => {
-    ready = false
-    log('disconnected')
-    scheduleRetry()
-  })
-  client.login().catch((err) => {
-    connecting = false
-    ready = false
-    log('login failed:', err?.message || err)
-    scheduleRetry() // Discord probably isn't running yet — try again later
+  next.on('disconnected', () => lost(next, 'disconnected'))
+  next.login().catch((err) => {
+    // Discord probably isn't running yet — try again later
+    lost(next, `login failed: ${err?.message || err}`)
   })
 }
 
@@ -72,7 +88,9 @@ function clip(s, n) {
 }
 
 function toActivity(d) {
-  const title = clip(d.title, 128) || 'Unknown track'
+  // Discord refuses a title shorter than two characters. Padded with a letter that
+  // has no visible shape, as a space could be trimmed off again.
+  const title = (clip(d.title, 128) || 'Unknown track').padEnd(2, '\u3164')
   const artist = clip(d.artist, 120) || 'Unknown artist'
 
   const activity = {
@@ -138,12 +156,14 @@ function toActivity(d) {
 // ---- public API --------------------------------------------------------
 
 function setPresence(data) {
-  pending = { kind: 'set', activity: toActivity(data || {}) }
+  latest = { kind: 'set', activity: toActivity(data || {}) }
+  sent = false
   flushSoon()
 }
 
 function clearPresence() {
-  pending = { kind: 'clear' }
+  latest = { kind: 'clear' }
+  sent = false
   flushSoon()
 }
 
@@ -157,30 +177,26 @@ function flush() {
     clearTimeout(flushTimer)
     flushTimer = null
   }
-  if (!isConnected() || !pending) return // keep `pending` until we're connected
-  const job = pending
-  pending = null
+  if (!isConnected() || !latest || sent) return // `latest` waits until we're connected
+  sent = true
   const p =
-    job.kind === 'clear' ? client.user.clearActivity() : client.user.setActivity(job.activity)
+    latest.kind === 'clear' ? client.user.clearActivity() : client.user.setActivity(latest.activity)
   Promise.resolve(p).catch((err) => log('activity update failed:', err?.message || err))
 }
 
 async function destroy() {
   if (flushTimer) clearTimeout(flushTimer)
   if (retryTimer) clearTimeout(retryTimer)
-  flushTimer = retryTimer = pending = null
+  flushTimer = retryTimer = latest = clientId = null
   try {
     if (isConnected()) await client.user.clearActivity()
   } catch {
     /* noop */
   }
-  try {
-    if (client) await client.destroy()
-  } catch {
-    /* noop */
-  }
+  const old = client
   client = null
   ready = connecting = false
+  if (old) await release(old)
 }
 
 module.exports = { connect, setPresence, clearPresence, isConnected, destroy }

@@ -3,7 +3,7 @@
 // Responsibilities:
 //   1. In a packaged build, boot the bundled Express backend (server/index.mjs)
 //      which serves BOTH the built UI and the /api + /yt routes on localhost, so
-//      everything is same-origin and yt-dlp / auth work natively.
+//      everything is same-origin and yt-dlp works natively.
 //   2. Open the app window (Vite dev server in dev, the local backend in prod).
 //   3. Own the Discord Rich Presence connection and relay renderer IPC to it.
 //   4. Drive the Windows taskbar mini-player (see thumbar.cjs).
@@ -11,7 +11,7 @@
 //   6. Tray icon + global hotkeys (tray.cjs), the mini player window (mini.cjs)
 //      and the local music folder scan (local-files.cjs).
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const discord = require('./discord-presence.cjs')
@@ -42,17 +42,27 @@ const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID || '1523020362802270290'
 // testing the real flow without building an installer.
 const isDev = !app.isPackaged && process.env.SYNAPZ_PROD !== '1'
 const DEV_URL = 'http://localhost:5173' // Vite dev server (proxies /api + /yt)
-const BACKEND_PORT = Number(process.env.PORT) || 8787
-const PROD_URL = `http://localhost:${BACKEND_PORT}` // backend serves UI + api
+// The page's origin includes the port, and saved data belongs to the origin, so an
+// installed app must not follow a PORT variable meant for some other program.
+const BACKEND_PORT = (!app.isPackaged && Number(process.env.PORT)) || 8787
+// Used when that port is taken. Always the same one, so data saved there is found
+// again the next time.
+const SPARE_PORT = BACKEND_PORT + 1
+
+// The backend listens on 127.0.0.1 only, while Chromium tries ::1 first for
+// "localhost", where a different program could be answering.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP localhost 127.0.0.1')
 
 let win = null
 let backend = null // http.Server
+let started = false // the backend is up, so a window has something to load
 
 // Bring the window back from wherever it is: minimized, or hidden in the tray.
 function showWindow() {
   if (!win) {
     // macOS keeps the app alive with no window; the tray's "Show" lands here.
-    if (app.isReady()) createWindow()
+    // Before startup is done this does nothing: the window is on its way.
+    if (started) createWindow()
     return
   }
   if (!win.isVisible()) win.show()
@@ -74,15 +84,36 @@ if (process.defaultApp) {
   app.setAsDefaultProtocolClient(OAUTH_PROTOCOL)
 }
 
-let pendingOAuthUrl = null
-let pendingListenCode = null
-let pendingPlayTrack = null
+// A link can arrive before the page can take it: a cold start opened BY the link,
+// a window still loading, or no window at all. So every link parks here, by kind,
+// and leaves only once the page has said it is listening (see preload.cjs) or
+// asks for it.
+const LINK_CHANNELS = { oauth: 'oauth-callback', listen: 'listen-invite', play: 'play-track' }
+const pendingLinks = new Map() // kind -> payload, the newest of each kind
+const listening = new Set() // kinds the current page has a listener for
 
-// synapz:// links now carry two kinds of payload, routed by host:
+function takeLink(kind) {
+  const payload = pendingLinks.get(kind) ?? null
+  pendingLinks.delete(kind)
+  return payload
+}
+
+function flushLink(kind) {
+  if (win && listening.has(kind) && pendingLinks.has(kind)) {
+    win.webContents.send(LINK_CHANNELS[kind], takeLink(kind))
+  }
+}
+
+function queueLink(kind, payload) {
+  pendingLinks.set(kind, payload)
+  flushLink(kind)
+  showWindow()
+}
+
+// synapz:// links now carry three kinds of payload, routed by host:
 //   synapz://auth-callback?...   finish a Google sign-in
 //   synapz://listen/<code>       join a Listen Along session
-// Both may arrive before the renderer is listening (a cold start opened BY the
-// link), so each parks in a `pending*` slot the renderer drains when it mounts.
+//   synapz://play/<source>/<id>  play one track
 function deliverDeepLink(url) {
   if (!url || !url.startsWith(`${OAUTH_PROTOCOL}://`)) return
 
@@ -96,16 +127,8 @@ function deliverDeepLink(url) {
     return // not a URL we can make sense of
   }
 
-  const focus = showWindow
-
   if (host === 'listen') {
-    if (!code) return
-    if (win) {
-      win.webContents.send('listen-invite', code)
-      focus()
-    } else {
-      pendingListenCode = code
-    }
+    if (code) queueLink('listen', code)
     return
   }
 
@@ -113,24 +136,12 @@ function deliverDeepLink(url) {
   // button, handed off from the web page. Forwarded as path + query so the
   // renderer parses it with the same code the web build uses.
   if (host === 'play') {
-    if (!code) return
-    const payload = `/play/${code}${new URL(url).search || ''}`
-    if (win) {
-      win.webContents.send('play-track', payload)
-      focus()
-    } else {
-      pendingPlayTrack = payload
-    }
+    if (code) queueLink('play', `/play/${code}${new URL(url).search || ''}`)
     return
   }
 
   // Anything else is treated as the OAuth return, preserving prior behaviour.
-  if (win) {
-    win.webContents.send('oauth-callback', url)
-    focus()
-  } else {
-    pendingOAuthUrl = url // consumed when the renderer mounts (cold start)
-  }
+  queueLink('oauth', url)
 }
 
 // macOS delivers the deep link via open-url.
@@ -148,11 +159,34 @@ async function startBackend() {
   }
   const serverEntry = path.join(__dirname, '..', 'server', 'index.mjs')
   const mod = await import(pathToFileURL(serverEntry).href)
-  backend = await mod.startBackend(BACKEND_PORT)
+  for (;;) {
+    try {
+      backend = await mod.startBackend(BACKEND_PORT)
+      return
+    } catch (err) {
+      console.warn(`[synapz] port ${BACKEND_PORT} is not available:`, err?.message || err)
+    }
+    // Everything the app saves belongs to the port, so on the spare one it opens
+    // empty and signed out. Say why, or it looks like the library is gone.
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: 'Your library can’t be opened right now',
+      detail:
+        `Another program is using port ${BACKEND_PORT}, which Synapz needs to find your saved songs, ` +
+        'settings and sign-in. Nothing is lost. Close that program and try again, or continue ' +
+        'without them for now.',
+      buttons: ['Try again', 'Continue without them'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (response === 1) break
+  }
+  backend = await mod.startBackend(SPARE_PORT)
 }
 
 async function loadApp() {
-  const url = isDev ? DEV_URL : PROD_URL
+  // In prod the backend serves UI + api, on whichever port it got.
+  const url = isDev ? DEV_URL : `http://localhost:${backend.address().port}`
   // In dev, Electron may start before Vite is listening — retry the load.
   try {
     await win.loadURL(url)
@@ -209,6 +243,8 @@ function createWindow() {
     updater.start(win)
   })
 
+  // A reload drops the old page's listeners without telling us.
+  win.webContents.on('did-navigate', () => listening.clear())
   win.webContents.on('did-finish-load', () =>
     console.log('[synapz] UI loaded:', win.webContents.getURL()),
   )
@@ -227,7 +263,12 @@ function createWindow() {
 
   win.on('closed', () => {
     win = null
+    listening.clear()
     mini.close()
+    // The player went with the window, but on macOS the tray and Discord stay.
+    tray.update({ hasTrack: false })
+    mini.update({ hasTrack: false })
+    discord.clearPresence()
   })
 
   loadApp()
@@ -249,8 +290,7 @@ if (!app.requestSingleInstanceLock()) {
     const startupUrl = process.argv.find(
       (a) => typeof a === 'string' && a.startsWith(`${OAUTH_PROTOCOL}://`),
     )
-    // `win` is still null here, so this parks the payload in whichever pending
-    // slot matches its kind rather than assuming it's an OAuth return.
+    // No page is listening yet, so this parks the payload under its kind.
     if (startupUrl) deliverDeepLink(startupUrl)
 
     if (DISCORD_CLIENT_ID) discord.connect(DISCORD_CLIENT_ID)
@@ -262,9 +302,26 @@ if (!app.requestSingleInstanceLock()) {
       await startBackend()
     } catch (err) {
       console.error('[synapz] backend failed to start:', err)
+      dialog.showErrorBox(
+        'Synapz Music can’t start',
+        `Other programs may be using ports ${BACKEND_PORT} and ${SPARE_PORT}. Close them and open ` +
+          `Synapz again.\n\n${err?.message || err}`,
+      )
+      app.quit()
+      return
     }
 
+    // SomaFM refuses requests that name a localhost page as their referrer.
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      { urls: ['https://*.somafm.com/*'] },
+      ({ requestHeaders }, callback) => {
+        delete requestHeaders.Referer
+        callback({ requestHeaders })
+      },
+    )
+
     localFiles.init(() => win)
+    started = true
     createWindow()
     tray.init({ getWindow: () => win, showWindow, toggleMini: mini.toggle })
     mini.init({ getWindow: () => win, showWindow })
@@ -281,25 +338,18 @@ if (!app.requestSingleInstanceLock()) {
 ipcMain.on('oauth:open-external', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//.test(url)) shell.openExternal(url)
 })
-// Renderer pulls any deep link that arrived before it was listening (cold start).
-ipcMain.handle('oauth:consume-pending', () => {
-  const u = pendingOAuthUrl
-  pendingOAuthUrl = null
-  return u
-})
 
-// --- Listen Along IPC ---------------------------------------------------
-// A synapz://listen/<code> link that arrived before the renderer was listening
-// (cold start straight from the invite) waits here until the UI asks for it.
-ipcMain.handle('listen:consume-pending', () => {
-  const code = pendingListenCode
-  pendingListenCode = null
-  return code
-})
-ipcMain.handle('play:consume-pending', () => {
-  const p = pendingPlayTrack
-  pendingPlayTrack = null
-  return p
+// --- Deep link IPC ------------------------------------------------------
+// Renderer pulls any deep link that arrived before it was listening (cold start)…
+for (const kind of Object.keys(LINK_CHANNELS)) {
+  ipcMain.handle(`${kind}:consume-pending`, () => takeLink(kind))
+}
+// …and says when it starts or stops listening for a kind.
+ipcMain.on('link:listening', (e, kind, on) => {
+  if (e.sender !== win?.webContents || !Object.hasOwn(LINK_CHANNELS, kind)) return
+  if (on) listening.add(kind)
+  else listening.delete(kind)
+  flushLink(kind)
 })
 
 // --- Auto-update IPC ----------------------------------------------------

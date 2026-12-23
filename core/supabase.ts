@@ -27,13 +27,18 @@ export function supabaseEnabled(): boolean {
 
 // ------------------------------------------------------------ identity ---
 
-/** The signed-in user's id, or null. One place for core to ask who is here. */
+/**
+ * The signed-in user's id, or null. One place for core to ask who is here.
+ *
+ * Read from the stored session, not from the server: this runs before every
+ * write, and Row-Level Security checks the token on the other end anyway.
+ */
 export async function currentUserId(): Promise<string | null> {
   const c = client
   if (!c) return null
   try {
-    const { data } = await c.auth.getUser()
-    return data.user?.id ?? null
+    const { data } = await c.auth.getSession()
+    return data.session?.user?.id ?? null
   } catch {
     return null
   }

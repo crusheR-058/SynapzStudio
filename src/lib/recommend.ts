@@ -139,11 +139,12 @@ function podcastsLike(seed: Track): Track[] {
 }
 
 /**
- * Songs to play after `seed`. `exclude` holds ids already queued or recently
- * heard. Resolves to an empty list when the seed can't have a radio.
+ * Songs to play after `seed`. `heard` holds the ones already queued or recently
+ * played. Resolves to an empty list when the seed can't have a radio.
  */
-export async function recommendFor(seed: Track, exclude: Set<string>): Promise<Track[]> {
+export async function recommendFor(seed: Track, heard: Track[]): Promise<Track[]> {
   if (!canStartRadio(seed)) return []
+  const exclude = new Set(heard.map((t) => t.id))
 
   // An episode is followed by more of the same show or topic, never by songs.
   if (podcastById.has(seed.id) || seed.duration > LONGFORM_SEC) {
@@ -160,7 +161,7 @@ export async function recommendFor(seed: Track, exclude: Set<string>): Promise<T
   const catalog = fromCatalog(seed, artistGuess)
 
   const out: Track[] = []
-  const seen = new Set<string>([songKey(seed)])
+  const seen = new Set([seed, ...heard].map((t) => songKey(t) || t.id))
   const take = (list: Track[], limit = RADIO_SIZE) => {
     for (const t of list) {
       if (out.length >= limit) return

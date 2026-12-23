@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useVibe } from './vibe'
 
 // Fullscreen WebGL backdrop. One fragment shader draws a domain-warped noise field
@@ -91,8 +91,24 @@ export default function VibeBackground() {
   const { vibe } = useVibe()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const glRef = useRef<GLCtx | null>(null)
+  const [restores, setRestores] = useState(0)
 
-  // --- one-time WebGL setup ------------------------------------------------
+  // A driver reset takes the context away, and everything built in it. The
+  // browser only gives it back if the loss event was cancelled.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const onLost = (e: Event) => e.preventDefault()
+    const onRestored = () => setRestores((n) => n + 1)
+    canvas.addEventListener('webglcontextlost', onLost)
+    canvas.addEventListener('webglcontextrestored', onRestored)
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost)
+      canvas.removeEventListener('webglcontextrestored', onRestored)
+    }
+  }, [])
+
+  // --- WebGL setup, once per context ---------------------------------------
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -180,7 +196,7 @@ export default function VibeBackground() {
       glRef.current?.cleanup()
       glRef.current = null
     }
-  }, [])
+  }, [restores])
 
   // --- render loop, restarted per vibe (idle when off) ---------------------
   useEffect(() => {
@@ -224,7 +240,7 @@ export default function VibeBackground() {
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [vibe])
+  }, [vibe, restores])
 
   return <canvas ref={canvasRef} className="vibe-canvas" aria-hidden="true" />
 }

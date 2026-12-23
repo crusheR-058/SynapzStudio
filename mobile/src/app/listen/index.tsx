@@ -14,20 +14,20 @@ import {
   TextInput,
   View,
 } from 'react-native'
-import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Clipboard from 'expo-clipboard'
 import { ChevronDown, Copy, Headphones, LogOut, Share2, Users } from 'lucide-react-native'
 import { useAuth } from '../../lib/auth'
 import { useListenAlong } from '../../lib/listenAlong'
+import { goBack } from '../../lib/nav'
 import { Txt } from '../../ui/Txt'
 import { color, radius, space } from '../../ui/theme'
 
 export default function ListenScreen() {
   const insets = useSafeAreaInsets()
-  const router = useRouter()
   const { user, signIn } = useAuth()
-  const { mode, code, hostName, members, shareUrl, busy, host, join, leave } = useListenAlong()
+  const { mode, code, hostName, members, shareUrl, busy, unshared, host, join, leave } =
+    useListenAlong()
   const [entry, setEntry] = useState('')
   const [copied, setCopied] = useState(false)
 
@@ -49,7 +49,7 @@ export default function ListenScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
       <View style={styles.bar}>
-        <Pressable onPress={() => router.back()} hitSlop={14} accessibilityLabel="Close">
+        <Pressable onPress={goBack} hitSlop={14} accessibilityLabel="Close">
           <ChevronDown size={26} color={color.text} />
         </Pressable>
         <Txt variant="micro" tone="dim">
@@ -130,6 +130,12 @@ export default function ListenScreen() {
             <Txt variant="display" style={styles.code}>
               {code}
             </Txt>
+
+            {unshared && (
+              <Txt variant="caption" tone="dim">
+                {hostName} is playing a file from their own device, so you can't hear it here.
+              </Txt>
+            )}
 
             {mode === 'hosting' && (
               <View style={styles.shareRow}>

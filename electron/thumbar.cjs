@@ -76,7 +76,8 @@ function paint(win) {
  *
  * No coordinate translation: setThumbnailClip resolves to ITaskbarList3, whose
  * rect is relative to the window's *client area* — the same origin the renderer
- * measures getBoundingClientRect against. Electron handles DIP → physical px.
+ * measures getBoundingClientRect against, once the page's zoom is applied: the
+ * rect arrives in CSS px. Electron handles DIP → physical px.
  *
  * An idle player is left uncropped: previewing a bare transport with no artwork
  * is worse than previewing the app.
@@ -89,11 +90,12 @@ function applyClip(win) {
     return
   }
   const content = win.getContentBounds()
+  const zoom = win.webContents.getZoomFactor()
   win.setThumbnailClip({
-    x: Math.max(0, Math.round(r.x)),
-    y: Math.max(0, Math.round(r.y)),
-    width: Math.min(Math.round(r.width), content.width),
-    height: Math.min(Math.round(r.height), content.height),
+    x: Math.max(0, Math.round(r.x * zoom)),
+    y: Math.max(0, Math.round(r.y * zoom)),
+    width: Math.min(Math.round(r.width * zoom), content.width),
+    height: Math.min(Math.round(r.height * zoom), content.height),
   })
 }
 

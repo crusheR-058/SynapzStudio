@@ -3,9 +3,9 @@
 // "Play next" from the track menu is otherwise invisible.
 
 import { FlatList, Pressable, StyleSheet, View } from 'react-native'
-import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronDown } from 'lucide-react-native'
+import { goBack } from '../lib/nav'
 import { usePlayer } from '../lib/player'
 import { TrackRow } from '../ui/TrackRow'
 import { Txt } from '../ui/Txt'
@@ -13,7 +13,6 @@ import { color, space } from '../ui/theme'
 
 export default function QueueScreen() {
   const insets = useSafeAreaInsets()
-  const router = useRouter()
   const { queue, index, jumpTo, track } = usePlayer()
 
   const upcoming = index >= 0 ? queue.slice(index + 1) : queue
@@ -21,7 +20,7 @@ export default function QueueScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
       <View style={styles.bar}>
-        <Pressable onPress={() => router.back()} hitSlop={14} accessibilityLabel="Close queue">
+        <Pressable onPress={goBack} hitSlop={14} accessibilityLabel="Close queue">
           <ChevronDown size={26} color={color.text} />
         </Pressable>
         <Txt variant="micro" tone="dim">
@@ -40,7 +39,7 @@ export default function QueueScreen() {
               <Txt variant="micro" tone="dim">
                 NOW PLAYING
               </Txt>
-              <TrackRow track={track} active onPress={() => router.back()} />
+              <TrackRow track={track} active onPress={goBack} />
               {upcoming.length > 0 && (
                 <Txt variant="micro" tone="dim" style={styles.next}>
                   NEXT UP · {upcoming.length}

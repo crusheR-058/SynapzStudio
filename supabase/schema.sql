@@ -1,11 +1,17 @@
 -- ============================================================================
 -- Synapz Music — Supabase schema
--- Run this once in your project: Supabase Dashboard → SQL Editor → New query →
--- paste → Run. Safe to re-run (idempotent).
+-- Run this in your project: Supabase Dashboard → SQL Editor → New query →
+-- paste → Run. Safe to re-run (idempotent), and it HAS to be re-run whenever
+-- this file changes, before the app version that needs it is deployed.
 --
 -- Every table has Row-Level Security ON with policies scoped to auth.uid(), so a
 -- signed-in user can only ever read/write their OWN rows. The frontend uses the
 -- public "anon" key; RLS — not the key — is what protects the data.
+--
+-- The three places where people reach each other's data — a shared playlist, a
+-- collaborative one, a Listen Along room — go through functions that take the
+-- exact id or code. A select policy can't express "whoever knows the id": it
+-- would hand the whole table to anyone who asks without one.
 -- ============================================================================
 
 -- ---------------------------------------------------------------- profiles ---
@@ -101,12 +107,9 @@ drop policy if exists "playlists_all_own" on public.playlists;
 create policy "playlists_all_own" on public.playlists
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
--- Anyone (incl. signed-out) may READ a playlist the owner marked public or
--- collaborative — this is what makes shared links work. Permissive policies are
--- OR-ed, so the owner still sees their private playlists via playlists_all_own.
+-- Shared playlists are read through get_shared_playlist() below. This policy used
+-- to do it, and let anyone list every shared playlist along with its owner's id.
 drop policy if exists "playlists_select_shared" on public.playlists;
-create policy "playlists_select_shared" on public.playlists
-  for select using (is_public or is_collaborative);
 
 create index if not exists playlists_user on public.playlists (user_id, updated_at desc);
 
@@ -123,39 +126,147 @@ create table if not exists public.playlist_tracks (
 
 alter table public.playlist_tracks enable row level security;
 
+-- Replaced below. The first let anyone insert into ANY playlist, since it only
+-- looked at whose name was on the row and policies are OR-ed.
 drop policy if exists "playlist_tracks_all_own" on public.playlist_tracks;
-create policy "playlist_tracks_all_own" on public.playlist_tracks
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
--- Read tracks of any playlist that is shared (public/collaborative) or owned by
--- the reader — so shared links resolve, and the owner can see tracks a
--- collaborator added (those rows carry the collaborator's user_id, which the
--- owner-only policy above would otherwise hide).
 drop policy if exists "playlist_tracks_select_shared" on public.playlist_tracks;
-create policy "playlist_tracks_select_shared" on public.playlist_tracks
+drop policy if exists "playlist_tracks_insert_collab" on public.playlist_tracks;
+
+-- A row belongs to whoever added it AND to the playlist's owner, who sees and
+-- can remove what collaborators add.
+drop policy if exists "playlist_tracks_select" on public.playlist_tracks;
+create policy "playlist_tracks_select" on public.playlist_tracks
   for select using (
-    exists (
+    auth.uid() = user_id
+    or exists (
       select 1 from public.playlists p
-      where p.id = playlist_tracks.playlist_id
-        and (p.is_public or p.is_collaborative or p.user_id = auth.uid())
+      where p.id = playlist_tracks.playlist_id and p.user_id = auth.uid()
     )
   );
 
--- A signed-in user may add tracks to a collaborative playlist (rows still carry
--- their own user_id, enforced by with check).
-drop policy if exists "playlist_tracks_insert_collab" on public.playlist_tracks;
-create policy "playlist_tracks_insert_collab" on public.playlist_tracks
+drop policy if exists "playlist_tracks_delete" on public.playlist_tracks;
+create policy "playlist_tracks_delete" on public.playlist_tracks
+  for delete using (
+    auth.uid() = user_id
+    or exists (
+      select 1 from public.playlists p
+      where p.id = playlist_tracks.playlist_id and p.user_id = auth.uid()
+    )
+  );
+
+-- Only the owner inserts directly. Collaborators go through
+-- add_playlist_tracks(), which checks the playlist really is collaborative.
+drop policy if exists "playlist_tracks_insert" on public.playlist_tracks;
+create policy "playlist_tracks_insert" on public.playlist_tracks
   for insert with check (
     auth.uid() = user_id
     and exists (
       select 1 from public.playlists p
-      where p.id = playlist_tracks.playlist_id
-        and (p.is_collaborative or p.user_id = auth.uid())
+      where p.id = playlist_tracks.playlist_id and p.user_id = auth.uid()
     )
   );
 
 create index if not exists playlist_tracks_order
   on public.playlist_tracks (playlist_id, position);
+
+-- Open a shared playlist by id — what makes shared links work, signed in or out.
+-- Null when it is private or doesn't exist: the two are not told apart. The
+-- owner's id is not in the answer, only whether it is the caller's own.
+create or replace function public.get_shared_playlist(p_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'playlist', jsonb_build_object(
+      'id', p.id,
+      'name', p.name,
+      'description', p.description,
+      'updated_at', p.updated_at,
+      'is_public', p.is_public,
+      'is_collaborative', p.is_collaborative,
+      'is_owner', coalesce(p.user_id = (select auth.uid()), false)
+    ),
+    'tracks', coalesce(
+      (select jsonb_agg(t.track order by t.position, t.id)
+         from public.playlist_tracks t
+        where t.playlist_id = p.id),
+      '[]'::jsonb
+    )
+  )
+  from public.playlists p
+  where p.id = p_id
+    and (p.is_public or p.is_collaborative or p.user_id = (select auth.uid()));
+$$;
+
+revoke all on function public.get_shared_playlist(uuid) from public;
+grant execute on function public.get_shared_playlist(uuid) to anon, authenticated;
+
+-- Append songs, in order, to a playlist the caller owns or one its owner made
+-- collaborative. Songs already in it are skipped. Returns how many were added.
+--
+-- Positions are assigned here, under a lock on the playlist. Clients used to
+-- read the highest position and then insert, so two adds at once took the same
+-- one and the order was lost.
+create or replace function public.add_playlist_tracks(p_id uuid, p_tracks jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  me uuid := (select auth.uid());
+  added integer;
+begin
+  if me is null then
+    raise exception 'Sign in first' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_tracks) is distinct from 'array'
+     or jsonb_array_length(p_tracks) > 500
+     or pg_column_size(p_tracks) > 2000000 then
+    raise exception 'Expected an array of at most 500 tracks' using errcode = '22023';
+  end if;
+
+  perform 1 from public.playlists p
+   where p.id = p_id and (p.user_id = me or p.is_collaborative)
+     for update;
+  if not found then
+    raise exception 'No such playlist' using errcode = '42501';
+  end if;
+
+  if (select count(*) from public.playlist_tracks t where t.playlist_id = p_id)
+     + jsonb_array_length(p_tracks) > 10000 then
+    raise exception 'This playlist is full' using errcode = '22023';
+  end if;
+
+  insert into public.playlist_tracks (playlist_id, user_id, track_id, track, position)
+  select p_id, me, fresh.track ->> 'id', fresh.track,
+         coalesce(
+           (select max(t.position) + 1 from public.playlist_tracks t where t.playlist_id = p_id), 0
+         ) + (row_number() over (order by fresh.ord))::integer - 1
+    from (
+      select distinct on (e.track ->> 'id') e.track, e.ord
+        from jsonb_array_elements(p_tracks) with ordinality as e(track, ord)
+       where jsonb_typeof(e.track) = 'object'
+         and jsonb_typeof(e.track -> 'title') = 'string'
+         and length(e.track ->> 'id') between 1 and 80
+         and not exists (
+           select 1 from public.playlist_tracks t
+            where t.playlist_id = p_id and t.track_id = e.track ->> 'id'
+         )
+       order by e.track ->> 'id', e.ord
+    ) fresh;
+  get diagnostics added = row_count;
+
+  update public.playlists set updated_at = now() where id = p_id;
+  return added;
+end;
+$$;
+
+revoke all on function public.add_playlist_tracks(uuid, jsonb) from public, anon;
+grant execute on function public.add_playlist_tracks(uuid, jsonb) to authenticated;
 
 -- ------------------------------------------------------------ play_history ---
 create table if not exists public.play_history (
@@ -219,16 +330,111 @@ create policy "rooms_all_own" on public.listen_rooms
 -- Anyone may READ a room by its code — that is what makes a shared link (or the
 -- Discord "Listen Along" button) resolve for someone who isn't the host. The
 -- code is the capability: unguessable, and the row holds only what the host is
--- already broadcasting publicly. Guests never write here; they only listen on
--- the Realtime channel, so no guest-write policy exists.
+-- already broadcasting to whoever has it. So the read goes through
+-- get_listen_room(code). A policy here used to allow it, and with it anyone
+-- could list the code of every live room. Guests never write here either.
 drop policy if exists "rooms_select_any" on public.listen_rooms;
-create policy "rooms_select_any" on public.listen_rooms
-  for select using (true);
 
 create index if not exists listen_rooms_host on public.listen_rooms (host_id);
 
--- Rooms are ephemeral. Nothing schedules this, but it lets a cron job reap
--- sessions whose host vanished without a clean disconnect.
+-- The host re-stamps updated_at every minute while hosting. A row that has gone
+-- quiet belongs to a host that crashed, so the room reads as ended.
+create or replace function public.get_listen_room(p_code text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'code', r.code,
+    'host_id', r.host_id,
+    'host_name', r.host_name,
+    'track', r.track,
+    'is_playing', r.is_playing,
+    'position_sec', r.position_sec
+  )
+  from public.listen_rooms r
+  where r.code = p_code
+    and r.updated_at > now() - interval '3 minutes';
+$$;
+
+revoke all on function public.get_listen_room(text) from public;
+grant execute on function public.get_listen_room(text) to anon, authenticated;
+
+-- The room behind a Realtime topic ("listen:<code>"), for the policies below.
+-- Security definer because a guest can't see the row itself.
+create or replace function public.listen_topic_host(p_topic text)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select r.host_id from public.listen_rooms r
+  where p_topic like 'listen:%' and r.code = substr(p_topic, 8);
+$$;
+
+revoke all on function public.listen_topic_host(text) from public, anon;
+grant execute on function public.listen_topic_host(text) to authenticated;
+
+-- Who may do what on a room's private Realtime channel. Signed-in people with
+-- the code can listen and show up in the member list. Only the HOST can
+-- broadcast, which is what makes "play this" and "the session is over" theirs
+-- alone to say.
+drop policy if exists "listen_receive" on realtime.messages;
+create policy "listen_receive" on realtime.messages
+  for select to authenticated using (
+    realtime.messages.extension in ('broadcast', 'presence')
+    and public.listen_topic_host((select realtime.topic())) is not null
+  );
+
+drop policy if exists "listen_send" on realtime.messages;
+create policy "listen_send" on realtime.messages
+  for insert to authenticated with check (
+    (
+      realtime.messages.extension = 'presence'
+      and public.listen_topic_host((select realtime.topic())) is not null
+    )
+    or (
+      realtime.messages.extension = 'broadcast'
+      and public.listen_topic_host((select realtime.topic())) = (select auth.uid())
+    )
+  );
+
+-- How everyone in a room, host or guest, chats, reacts, requests and votes. The
+-- sender's id is stamped here, so nobody can speak or vote as someone else.
+create or replace function public.listen_room_send(p_code text, p_event text, p_payload jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  me uuid := (select auth.uid());
+begin
+  if me is null then
+    raise exception 'Sign in first' using errcode = '42501';
+  end if;
+  if p_event not in ('chat', 'react', 'request', 'vote')
+     or jsonb_typeof(p_payload) is distinct from 'object'
+     or pg_column_size(p_payload) > 8000 then
+    raise exception 'Not a room message' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.listen_rooms r where r.code = p_code) then
+    raise exception 'No such room' using errcode = '42501';
+  end if;
+  perform realtime.send(
+    p_payload || jsonb_build_object('userId', me), p_event, 'listen:' || p_code, true
+  );
+end;
+$$;
+
+revoke all on function public.listen_room_send(text, text, jsonb) from public, anon;
+grant execute on function public.listen_room_send(text, text, jsonb) to authenticated;
+
+-- Rooms are ephemeral. This reaps the ones whose host vanished without a clean
+-- disconnect; it is scheduled at the end of this file.
 --
 -- SECURITY: this is `security definer`, so it deletes with the owner's rights
 -- and RLS does NOT apply to it. Postgres grants EXECUTE on new functions to
@@ -251,3 +457,15 @@ revoke all on function public.prune_stale_listen_rooms(interval) from public;
 revoke all on function public.prune_stale_listen_rooms(interval) from anon;
 revoke all on function public.prune_stale_listen_rooms(interval) from authenticated;
 grant execute on function public.prune_stale_listen_rooms(interval) to service_role;
+
+-- Every hour, when the project has pg_cron (Dashboard → Database → Extensions).
+-- Without it nothing breaks: dead rooms read as ended and only take up space.
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule(
+      'prune-listen-rooms', '17 * * * *', 'select public.prune_stale_listen_rooms()'
+    );
+  end if;
+end;
+$$;

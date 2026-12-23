@@ -1,8 +1,18 @@
-# Don't upload these to Vercel
+# Don't upload these to Vercel. The CLI never reads .gitignore, so anything local
+# that must stay local has to be listed here too.
+.env
+.env.*
+*.local
 bin/
+dist/
+build/
+.vite/
+.vscode/
 .screenshots/
 server/data.json
 *.log
 # Desktop shell + its build output — not part of the web deploy
 release/
 electron/
+# The phone app builds through EAS, and has an .env and native keys of its own
+mobile/

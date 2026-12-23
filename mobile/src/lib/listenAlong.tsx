@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { Alert } from 'react-native'
 import {
   hostRoom,
   joinRoom,
@@ -41,8 +42,11 @@ interface ListenApi {
   members: RoomMember[]
   shareUrl: string | null
   busy: boolean
+  /** The host is playing something that only exists on their device. */
+  unshared: boolean
   host: () => Promise<void>
-  join: (code: string) => Promise<void>
+  /** Abort the signal to call the join off while it is still under way. */
+  join: (code: string, signal?: AbortSignal) => Promise<void>
   peek: (code: string) => Promise<RoomPreview | null>
   leave: () => Promise<void>
 }
@@ -62,10 +66,13 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   const [code, setCode] = useState<string | null>(null)
   const [hostName, setHostName] = useState<string | null>(null)
   const [members, setMembers] = useState<RoomMember[]>([])
+  const [unshared, setUnshared] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const hostRef = useRef<HostSession | null>(null)
   const guestRef = useRef<GuestSession | null>(null)
+  /** Goes up whenever a session starts or stops, so a slower one knows it lost. */
+  const turn = useRef(0)
 
   // The engine reads these from timers, so they must not be render-captured.
   const state = useRef({ track: null as Track | null, positionSec: 0, isPlaying: false })
@@ -76,6 +83,8 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   }
   const api = useRef(player)
   api.current = player
+  const me = useRef(user)
+  me.current = user
 
   // Host heartbeat: publish once a second. publish() throttles internally, so
   // calling it on every tick is cheap and keeps late joiners close to the host.
@@ -91,53 +100,86 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id)
   }, [mode])
 
-  const reset = useCallback(() => {
+  // The screen lets go at once; the goodbye to the server can take its time.
+  const leave = useCallback(async () => {
+    turn.current++
+    const sessions = [hostRef.current?.close(), guestRef.current?.leave()]
     hostRef.current = null
     guestRef.current = null
+    api.current.setFollowing(false)
     setMode('idle')
     setCode(null)
     setHostName(null)
     setMembers([])
+    setUnshared(false)
+    await Promise.allSettled(sessions)
   }, [])
 
   const host = useCallback(async () => {
-    if (!user) throw new Error('Sign in to host a room')
+    const name = me.current?.name
+    if (!name) throw new Error('Sign in to host a room')
     setBusy(true)
     try {
-      const session = await hostRoom(user.name)
+      const left = leave()
+      const mine = turn.current
+      await left
+      const session = await hostRoom(name)
+      if (mine !== turn.current) return void session?.close()
       if (!session) throw new Error('Could not create the room')
       hostRef.current = session
       session.onMembers(setMembers)
       setMode('hosting')
       setCode(session.room.code)
-      setHostName(user.name)
+      setHostName(name)
     } finally {
       setBusy(false)
     }
-  }, [user])
+  }, [leave])
 
   const join = useCallback(
-    async (roomCode: string) => {
-      if (!user) throw new Error('Sign in to join a room')
+    async (roomCode: string, signal?: AbortSignal) => {
+      const name = me.current?.name
+      if (!name) throw new Error('Sign in to join a room')
+      const target = roomCode.trim().toLowerCase()
+      if (target === (hostRef.current ?? guestRef.current)?.room.code) return
       setBusy(true)
       try {
-        const session = await joinRoom(roomCode.trim().toLowerCase(), user.name, {
-          playTrack: (t) => api.current.playTrack(t, [t]),
-          seek: (s) => api.current.seek(s),
+        // Ask first: a dead link must not cost the room they are in.
+        if (!(await peekRoom(target))) throw new Error('That room could not be found')
+        if (signal?.aborted) return
+        const left = leave()
+        const mine = turn.current
+        await left
+        let joined = false
+        const live = () => mine === turn.current && (joined || !signal?.aborted)
+
+        if (live()) api.current.setFollowing(true)
+        const session = await joinRoom(target, name, {
+          playTrack: (t) => live() && api.current.playTrack(t, [t]),
+          seek: (s) => live() && api.current.seek(s),
           setPlaying: (p) => {
             // Only act on a real change — the engine calls this every tick, and
             // toggling an already-correct state would stutter playback.
-            if (api.current.isPlaying !== p) api.current.toggle()
+            if (live() && api.current.isPlaying !== p) api.current.toggle()
           },
           getPosition: () => state.current.positionSec,
           getTrackId: () => state.current.track?.id ?? null,
           isPlaying: () => state.current.isPlaying,
-        })
-        if (!session) throw new Error('That room could not be found')
+        }).catch(() => null)
+        const wanted = live()
+        if (!session || !wanted) {
+          void session?.leave()
+          if (mine === turn.current) await leave()
+          if (wanted) throw new Error('Could not join the room')
+          return
+        }
+        joined = true
         guestRef.current = session
         session.onMembers(setMembers)
+        session.onHostState((s) => setUnshared(!s.track && s.isPlaying))
         session.onEnded(() => {
-          reset()
+          void leave()
+          Alert.alert('Listen Along', 'The room has ended.')
         })
         setMode('guest')
         setCode(session.room.code)
@@ -146,26 +188,16 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         setBusy(false)
       }
     },
-    [user, reset],
+    [leave],
   )
 
-  const leave = useCallback(async () => {
-    try {
-      await hostRef.current?.close()
-      await guestRef.current?.leave()
-    } finally {
-      reset()
-    }
-  }, [reset])
-
-  // Tear the room down if the app unmounts, so a host doesn't leave a ghost room
+  // On sign-out there is nobody left in the room, and no button to leave it. The
+  // same goes for the app unmounting, which would leave a host's ghost room
   // behind for guests to sit in.
-  useEffect(() => {
-    return () => {
-      void hostRef.current?.close()
-      void guestRef.current?.leave()
-    }
-  }, [])
+  const userId = user?.id
+  useEffect(() => () => void leave(), [userId, leave])
+
+  const peek = useCallback((c: string) => peekRoom(c.trim().toLowerCase()), [])
 
   const value = useMemo<ListenApi>(
     () => ({
@@ -175,12 +207,13 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       members,
       shareUrl: code ? roomUrl(code) : null,
       busy,
+      unshared,
       host,
       join,
-      peek: (c: string) => peekRoom(c.trim().toLowerCase()),
+      peek,
       leave,
     }),
-    [mode, code, hostName, members, busy, host, join, leave],
+    [mode, code, hostName, members, busy, unshared, host, join, peek, leave],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

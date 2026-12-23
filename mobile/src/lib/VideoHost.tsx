@@ -26,7 +26,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { StyleSheet, useWindowDimensions, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import YoutubePlayer, { type YoutubeIframeRef } from 'react-native-youtube-iframe'
 import { usePlayer, type PlaybackEngine } from './player'
 import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../ui/theme'
@@ -62,10 +63,16 @@ const DOCK_W = 132
 const DOCK_H = Math.round((DOCK_W * 9) / 16)
 
 export function VideoHost() {
-  const { width, height } = useWindowDimensions()
-  const { track, isPlaying, needsVideo, next, setPlaying, setPosition, registerEngine } = usePlayer()
+  const insets = useSafeAreaInsets()
+  const { track, isPlaying, needsVideo, ended, failed, setPlaying, setPosition, registerEngine } =
+    usePlayer()
   const { rect } = useVideoSlot()
   const ytRef = useRef<YoutubeIframeRef>(null)
+  const videoId = needsVideo && track ? track.id : null
+  const shownId = useRef<string | null>(null)
+  useEffect(() => {
+    shownId.current = videoId
+  }, [videoId])
 
   // Registered once, for the life of the app. Transport runs through the `play`
   // prop rather than imperative calls, so play/pause are deliberately no-ops;
@@ -73,11 +80,17 @@ export function VideoHost() {
   useEffect(() => {
     const engine: PlaybackEngine = {
       backgroundCapable: false,
-      async load() {},
+      async load(t) {
+        // The frame ignores a video it already holds, so playing it again from
+        // the top has to be a seek.
+        if (t.id === shownId.current) ytRef.current?.seekTo(0, true)
+      },
       async play() {},
       async pause() {},
       async seek(sec: number) {
-        ytRef.current?.seekTo(sec, true)
+        // The library pastes this into a script for the WebView, so nothing but
+        // a real number may get through.
+        if (Number.isFinite(sec)) ytRef.current?.seekTo(sec, true)
       },
       async stop() {},
     }
@@ -87,47 +100,52 @@ export function VideoHost() {
 
   // Position comes from the embed while it owns playback.
   useEffect(() => {
-    if (!needsVideo || !isPlaying) return
+    if (!videoId || !isPlaying) return
+    let live = true
     const id = setInterval(() => {
       void ytRef.current?.getCurrentTime().then((t) => {
-        if (typeof t === 'number') setPosition(t)
+        // An answer about the previous video would put this one at its position.
+        if (live && typeof t === 'number') setPosition(t)
       })
     }, 1000)
-    return () => clearInterval(id)
-  }, [needsVideo, isPlaying, setPosition])
+    return () => {
+      live = false
+      clearInterval(id)
+    }
+  }, [videoId, isPlaying, setPosition])
 
-  if (!needsVideo || !track) return null
+  if (!videoId) return null
 
-  const docked = !rect
-  const frame = rect ?? {
-    // Above the mini player, right-aligned — out of the way of list content but
-    // plainly on screen.
-    x: width - DOCK_W - space.md,
-    y: height - MINI_PLAYER_HEIGHT - TAB_BAR_HEIGHT - DOCK_H - space.md,
-    width: DOCK_W,
-    height: DOCK_H,
-  }
+  const width = rect?.width ?? DOCK_W
+  const height = rect?.height ?? DOCK_H
 
   return (
     <View
       pointerEvents="box-none"
       style={[
         styles.frame,
-        { left: frame.x, top: frame.y, width: frame.width, height: frame.height },
-        docked && styles.dockedFrame,
+        { width, height },
+        rect
+          ? { left: rect.x, top: rect.y }
+          : [
+              styles.dockedFrame,
+              // Placed from the bottom, like the mini player it sits on.
+              { bottom: insets.bottom + TAB_BAR_HEIGHT + MINI_PLAYER_HEIGHT + space.md },
+            ],
       ]}
     >
       <YoutubePlayer
         ref={ytRef}
-        width={frame.width}
-        height={frame.height}
-        videoId={track.id}
+        width={width}
+        height={height}
+        videoId={videoId}
         play={isPlaying}
         onChangeState={(s: string) => {
           if (s === 'paused') setPlaying(false)
           if (s === 'playing') setPlaying(true)
-          if (s === 'ended') next()
+          if (s === 'ended') ended()
         }}
+        onError={failed}
         initialPlayerParams={{ controls: false, modestbranding: true, rel: false }}
         webViewProps={{
           allowsInlineMediaPlayback: true,
@@ -147,7 +165,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: '#000',
   },
+  // Above the mini player, right-aligned — out of the way of list content but
+  // plainly on screen.
   dockedFrame: {
+    right: space.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.hairlineLit,
     // Lifted above the mini player and tab bar.

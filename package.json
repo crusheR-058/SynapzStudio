@@ -11,6 +11,7 @@
     "dev:web": "vite",
     "dev:api": "node server/index.mjs",
     "build": "node scripts/export-catalog.mjs && vite build",
+    "test": "node scripts/test.mjs",
     "preview": "vite preview --port 4173",
     "electron": "electron .",
     "dev:electron": "concurrently -k -n web,shell -c cyan,green \"vite\" \"electron .\"",

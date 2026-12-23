@@ -4,6 +4,18 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
+// Subscribe to one kind of deep link. The main process holds links back until it
+// has heard that somebody is listening for them.
+function onLink(kind, channel, cb) {
+  const listener = (_e, payload) => cb(payload)
+  ipcRenderer.on(channel, listener)
+  ipcRenderer.send('link:listening', kind, true)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+    ipcRenderer.send('link:listening', kind, ipcRenderer.listenerCount(channel) > 0)
+  }
+}
+
 contextBridge.exposeInMainWorld('synapz', {
   // Lets the web UI detect it's running inside the desktop shell.
   isDesktop: true,
@@ -16,21 +28,13 @@ contextBridge.exposeInMainWorld('synapz', {
   // Listen Along: a synapz://listen/<code> invite, either arriving live or
   // waiting from a cold start that the invite itself launched.
   consumePendingListen: () => ipcRenderer.invoke('listen:consume-pending'),
-  onListenInvite: (cb) => {
-    const listener = (_e, code) => cb(code)
-    ipcRenderer.on('listen-invite', listener)
-    return () => ipcRenderer.removeListener('listen-invite', listener)
-  },
+  onListenInvite: (cb) => onLink('listen', 'listen-invite', cb),
 
   // "Play on Synapz" — a synapz://play/<source>/<id> link, live or from a cold
   // start. Delivered as "/play/<source>/<id>?query" so the renderer can reuse
   // the same parser the web build runs on window.location.
   consumePendingPlay: () => ipcRenderer.invoke('play:consume-pending'),
-  onPlayTrack: (cb) => {
-    const listener = (_e, path) => cb(path)
-    ipcRenderer.on('play-track', listener)
-    return () => ipcRenderer.removeListener('play-track', listener)
-  },
+  onPlayTrack: (cb) => onLink('play', 'play-track', cb),
 
   // Auto-update: current state, live transitions, and "install it now".
   updateStatus: () => ipcRenderer.invoke('update:status'),
@@ -65,9 +69,5 @@ contextBridge.exposeInMainWorld('synapz', {
   // deep-link callback back from the main process.
   openOAuth: (url) => ipcRenderer.send('oauth:open-external', url),
   consumePendingOAuth: () => ipcRenderer.invoke('oauth:consume-pending'),
-  onOAuthCallback: (cb) => {
-    const listener = (_e, url) => cb(url)
-    ipcRenderer.on('oauth-callback', listener)
-    return () => ipcRenderer.removeListener('oauth-callback', listener)
-  },
+  onOAuthCallback: (cb) => onLink('oauth', 'oauth-callback', cb),
 })

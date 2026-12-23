@@ -6,8 +6,8 @@
 // running or the link cold-started it — the case a manual listener is most
 // likely to miss, because the URL arrives before any listener has mounted.
 
-import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Headphones } from 'lucide-react-native'
@@ -18,41 +18,61 @@ import { Txt } from '../../ui/Txt'
 import { color, radius, space } from '../../ui/theme'
 
 export default function JoinRoomScreen() {
-  const { code } = useLocalSearchParams<{ code: string }>()
-  const room = (code ?? '').trim().toLowerCase()
+  const params = useLocalSearchParams<{ code: string }>()
+  const room = (params.code ?? '').trim().toLowerCase()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { user, loading, signIn } = useAuth()
-  const { join, peek, busy } = useListenAlong()
+  const { code, join, peek, busy } = useListenAlong()
   const [preview, setPreview] = useState<RoomPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const userId = user?.id
+
+  // In the room — just joined, or the link of the one they were already in.
+  const here = code === room
+  useEffect(() => {
+    if (here) router.dismissTo('/listen')
+  }, [here, router])
 
   // Show who is hosting before asking anyone to sign in — a bare "sign in to
   // continue" on an unexplained screen is what makes shared links get closed.
   useEffect(() => {
-    if (!room) return
+    if (!room || here) return
+    let live = true
+    setPreview(null)
+    setError(null)
     void peek(room)
       .then((p) => {
+        if (!live) return
         if (!p) setError('That room has ended or the link is wrong.')
         else setPreview(p)
       })
-      .catch(() => setError('Could not reach the room.'))
-  }, [room, peek])
+      .catch(() => live && setError('Could not reach the room.'))
+    return () => {
+      live = false
+    }
+  }, [room, here, peek, attempt])
 
-  // Join once, automatically, as soon as there is a session. Guarded by a ref
-  // because auth state can settle in more than one tick and a second joinRoom
-  // would register a duplicate presence.
-  const joined = useRef(false)
+  // Join once, automatically, as soon as there is a session. Keyed by the user's
+  // id because auth state can settle in more than one tick and a second joinRoom
+  // would register a duplicate presence. Leaving this screen calls the join off.
   useEffect(() => {
-    if (!user || !preview || joined.current) return
-    joined.current = true
-    void join(room)
-      .then(() => router.replace('/listen'))
-      .catch((e) => {
-        joined.current = false
-        setError(String((e as Error)?.message ?? e))
-      })
-  }, [user, preview, room, join, router])
+    if (!userId || !preview || here) return
+    const call = new AbortController()
+    void join(room, call.signal).catch((e) => {
+      if (!call.signal.aborted) setError(String((e as Error)?.message ?? e))
+    })
+    return () => call.abort()
+  }, [userId, preview, room, here, join])
+
+  const onSignIn = async () => {
+    try {
+      await signIn()
+    } catch (err) {
+      Alert.alert('Sign-in failed', String((err as Error)?.message ?? err))
+    }
+  }
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -66,8 +86,21 @@ export default function JoinRoomScreen() {
           <Txt variant="caption" tone="dim" style={styles.copy}>
             {error}
           </Txt>
-          <Pressable style={styles.cta} onPress={() => router.replace('/')}>
+          <Pressable
+            style={styles.cta}
+            onPress={() => setAttempt((n) => n + 1)}
+            accessibilityRole="button"
+          >
             <Txt variant="label" style={{ color: color.accentFg }}>
+              Try again
+            </Txt>
+          </Pressable>
+          <Pressable
+            style={styles.plain}
+            onPress={() => router.dismissTo('/')}
+            accessibilityRole="button"
+          >
+            <Txt variant="label" tone="dim">
               Go to Home
             </Txt>
           </Pressable>
@@ -87,7 +120,7 @@ export default function JoinRoomScreen() {
           </Txt>
           <Pressable
             style={styles.cta}
-            onPress={() => void signIn().catch(() => {})}
+            onPress={onSignIn}
             accessibilityRole="button"
           >
             <Txt variant="label" style={{ color: color.accentFg }}>
@@ -135,4 +168,5 @@ const styles = StyleSheet.create({
     minWidth: 220,
     alignItems: 'center',
   },
+  plain: { paddingVertical: 13, paddingHorizontal: 26 },
 })

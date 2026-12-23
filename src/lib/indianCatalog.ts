@@ -20,11 +20,12 @@ export function loadIndianCatalog(): Promise<Catalog> {
   // Share one promise so several components mounting together trigger a single
   // fetch rather than racing each other into duplicate requests.
   if (!inflight) {
-    inflight = import('./indian').then((m) => {
-      cache = m
-      inflight = null
-      return m
-    })
+    inflight = import('./indian')
+      .then((m) => (cache = m))
+      // Cleared on failure too, so the next visit tries again.
+      .finally(() => {
+        inflight = null
+      })
   }
   return inflight
 }

@@ -59,7 +59,8 @@ export function setDiscordEnabled(on: boolean): void {
   } catch {
     /* ignore */
   }
-  if (!on) clearPresence()
+  if (on) repush()
+  else bridge()?.clearPresence?.()
 }
 
 export async function getDiscordStatus(): Promise<DiscordStatus | null> {
@@ -82,17 +83,28 @@ let listenRoomCode: string | null = null
 export function setListenRoom(code: string | null): void {
   listenRoomCode = code
   // Re-push so the button appears/disappears now rather than at the next track.
-  if (lastPushed) pushPresence(lastPushed.track, lastPushed.opts)
+  repush()
 }
 
-let lastPushed: { track: Track | null; opts: { isPlaying: boolean; positionSec: number } } | null =
-  null
+let lastPushed: {
+  track: Track | null
+  opts: { isPlaying: boolean; positionSec: number }
+  at: number
+} | null = null
+
+/** Send the current song again, from the point it has reached by now. */
+function repush(): void {
+  if (!lastPushed) return
+  const { track, opts, at } = lastPushed
+  const elapsed = opts.isPlaying ? (Date.now() - at) / 1000 : 0
+  pushPresence(track, { ...opts, positionSec: opts.positionSec + elapsed })
+}
 
 export function pushPresence(
   track: Track | null,
   opts: { isPlaying: boolean; positionSec: number },
 ): void {
-  lastPushed = { track, opts }
+  lastPushed = { track, opts, at: Date.now() }
   const api = bridge()
   if (!api?.isDesktop) return
   if (!discordEnabled()) return
@@ -110,12 +122,14 @@ export function pushPresence(
     durationSec: track.duration || 0,
     positionSec: Math.max(0, Math.floor(opts.positionSec || 0)),
     isPlaying: opts.isPlaying,
-    // A local file has no link anyone else could open.
-    playUrl: track.source === 'local' ? undefined : trackUrl(track),
+    // A local file or a live station has no link anyone else could open.
+    playUrl:
+      track.source === 'local' || track.id.startsWith('radio:') ? undefined : trackUrl(track),
     listenUrl: listenRoomCode ? roomUrl(listenRoomCode) : undefined,
   })
 }
 
 export function clearPresence(): void {
+  lastPushed = null
   bridge()?.clearPresence?.()
 }

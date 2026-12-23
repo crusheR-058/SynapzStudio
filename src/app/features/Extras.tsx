@@ -37,7 +37,7 @@ import { useInstallPrompt } from '../../lib/pwa'
  * seconds while audio is running, so pausing or scrubbing can't fake a listen.
  */
 export function Scrobbler() {
-  const { currentTrack, isPlaying, duration } = usePlayer()
+  const { currentTrack, isPlaying, isBuffering, duration, playId } = usePlayer()
   const session = useRef({ id: '', startedAt: 0, played: 0, done: false })
   const durRef = useRef(0)
   durRef.current = duration || currentTrack?.duration || 0
@@ -47,10 +47,10 @@ export function Scrobbler() {
   useEffect(() => {
     session.current = { id: currentTrack?.id || '', startedAt: Date.now(), played: 0, done: false }
     if (currentTrack && lastfmConnected()) void lastfmNowPlaying(currentTrack)
-  }, [currentTrack?.id])
+  }, [playId])
 
   useEffect(() => {
-    if (!isPlaying) return
+    if (!isPlaying || isBuffering) return
     const iv = window.setInterval(() => {
       const s = session.current
       const t = trackRef.current
@@ -64,7 +64,7 @@ export function Scrobbler() {
       }
     }, 1000)
     return () => window.clearInterval(iv)
-  }, [isPlaying])
+  }, [isPlaying, isBuffering])
 
   return null
 }
@@ -84,7 +84,8 @@ export function LastfmSettings() {
     setNote(null)
     setBusy(true)
     try {
-      if (!lastfmBuiltIn()) {
+      // Both left empty means the saved pair, as the placeholder says.
+      if (!lastfmBuiltIn() && !(hasCreds && !key.trim() && !secret.trim())) {
         if (!key.trim() || !secret.trim()) {
           setNote('Enter both the API key and the shared secret.')
           return
