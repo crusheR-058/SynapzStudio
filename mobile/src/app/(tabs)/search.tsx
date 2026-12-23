@@ -12,7 +12,7 @@
 // header that says so before anyone taps one.
 
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, StyleSheet, TextInput, View } from 'react-native'
+import { ActivityIndicator, FlatList, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Search as SearchIcon, Video } from 'lucide-react-native'
 import type { Track } from '@core/types'
@@ -20,16 +20,20 @@ import { searchTracks } from '@core/audius'
 import { searchYT } from '@core/youtube'
 import { searchLoaded } from '../../lib/catalog'
 import { usePlayer } from '../../lib/player'
+import { themed, useColor } from '../../lib/songLight'
+import { Screen } from '../../ui/Room'
 import { TrackMenu } from '../../ui/TrackMenu'
 import { TrackRow } from '../../ui/TrackRow'
 import { Txt } from '../../ui/Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
+import { font, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
 
 type Row =
   | { kind: 'header'; label: string; youtube?: boolean; id: string }
   | { kind: 'track'; track: Track; id: string }
 
 export default function SearchScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
   const { playTrack, track: current } = usePlayer()
   const [q, setQ] = useState('')
@@ -91,14 +95,14 @@ export default function SearchScreen() {
   }, [q])
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + space.md }]}>
+    <Screen style={{ paddingTop: insets.top + space.md }}>
       <View style={styles.field}>
-        <SearchIcon size={17} color={color.dimmer} strokeWidth={2.4} />
+        <SearchIcon size={17} color={color.dim} strokeWidth={2.4} />
         <TextInput
           value={q}
           onChangeText={setQ}
           placeholder="Songs, artists, anything"
-          placeholderTextColor={color.dimmer}
+          placeholderTextColor={color.dim}
           style={styles.input}
           returnKeyType="search"
           autoCorrect={false}
@@ -119,8 +123,8 @@ export default function SearchScreen() {
         renderItem={({ item }) =>
           item.kind === 'header' ? (
             <View style={styles.header}>
-              {item.youtube && <Video size={13} color={color.dimmer} strokeWidth={2.4} />}
-              <Txt variant="micro" tone="dimmer">
+              {item.youtube && <Video size={13} color={color.dim} strokeWidth={2.4} />}
+              <Txt variant="label" tone="dim">
                 {item.label}
               </Txt>
             </View>
@@ -154,7 +158,7 @@ export default function SearchScreen() {
       />
 
       <TrackMenu track={menuFor} onClose={() => setMenuFor(null)} />
-    </View>
+    </Screen>
   )
 }
 
@@ -174,9 +178,9 @@ function build(local: Track[], audius: Track[], yt: Track[]): Row[] {
     for (const t of fresh) rows.push({ kind: 'track', track: t, id: `t:${t.id}` })
   }
 
-  section('PLAYS IN THE BACKGROUND', audius)
-  section('IN YOUR LIBRARY', local)
-  section('VIDEO · PLAYS IN THE APP', yt, true)
+  section('Keeps playing when the phone is locked', audius)
+  section('From the catalogue', local)
+  section('From YouTube', yt, true)
   return rows
 }
 
@@ -187,21 +191,18 @@ function tracksOf(rows: Row[]): Track[] {
     .map((r) => r.track)
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
+const useStyles = themed((color) => ({
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
     marginHorizontal: space.lg,
     paddingHorizontal: space.md,
-    height: 44,
-    borderRadius: radius.md,
-    backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
+    height: 46,
+    borderRadius: radius.pill,
+    backgroundColor: color.panelStrong,
   },
-  input: { flex: 1, color: color.text, fontFamily: 'Figtree_400Regular', fontSize: 15 },
+  input: { flex: 1, color: color.text, fontFamily: font.regular, fontSize: 16 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -211,4 +212,4 @@ const styles = StyleSheet.create({
     paddingBottom: space.xs,
   },
   empty: { alignItems: 'center', gap: 5, paddingTop: 90, paddingHorizontal: space.xl },
-})
+}))

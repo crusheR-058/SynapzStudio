@@ -38,6 +38,7 @@ yarn-error.*
 
 example
 
-# generated native folders
+# generated native folders, and the app built from them (npm run apk)
 /ios
 /android
+/Synapz-Music.apk

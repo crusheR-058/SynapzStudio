@@ -31,7 +31,7 @@ import {
 } from '@core/listen'
 import type { Track } from '@core/types'
 import { useAuth } from './auth'
-import { usePlayer } from './player'
+import { usePlayer, usePosition } from './player'
 
 type Mode = 'idle' | 'hosting' | 'guest'
 
@@ -62,6 +62,7 @@ export function useListenAlong(): ListenApi {
 export function ListenProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const player = usePlayer()
+  const positionSec = usePosition()
   const [mode, setMode] = useState<Mode>('idle')
   const [code, setCode] = useState<string | null>(null)
   const [hostName, setHostName] = useState<string | null>(null)
@@ -78,7 +79,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   const state = useRef({ track: null as Track | null, positionSec: 0, isPlaying: false })
   state.current = {
     track: player.track,
-    positionSec: player.positionSec,
+    positionSec,
     isPlaying: player.isPlaying,
   }
   const api = useRef(player)

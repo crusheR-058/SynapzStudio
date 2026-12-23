@@ -27,10 +27,10 @@ import {
   type ReactNode,
 } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import YoutubePlayer, { type YoutubeIframeRef } from 'react-native-youtube-iframe'
 import { usePlayer, type PlaybackEngine } from './player'
-import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../ui/theme'
+import { MINI_PICTURE_WIDTH, useMiniPlayerBottom } from '../ui/MiniPlayer'
+import { MINI_PLAYER_HEIGHT } from '../ui/theme'
 
 export interface Rect {
   x: number
@@ -59,11 +59,8 @@ export function VideoSlotProvider({ children }: { children: ReactNode }) {
   return <SlotCtx.Provider value={value}>{children}</SlotCtx.Provider>
 }
 
-const DOCK_W = 132
-const DOCK_H = Math.round((DOCK_W * 9) / 16)
-
 export function VideoHost() {
-  const insets = useSafeAreaInsets()
+  const bottom = useMiniPlayerBottom()
   const { track, isPlaying, needsVideo, ended, failed, setPlaying, setPosition, registerEngine } =
     usePlayer()
   const { rect } = useVideoSlot()
@@ -107,7 +104,7 @@ export function VideoHost() {
         // An answer about the previous video would put this one at its position.
         if (live && typeof t === 'number') setPosition(t)
       })
-    }, 1000)
+    }, 500)
     return () => {
       live = false
       clearInterval(id)
@@ -116,8 +113,8 @@ export function VideoHost() {
 
   if (!videoId) return null
 
-  const width = rect?.width ?? DOCK_W
-  const height = rect?.height ?? DOCK_H
+  const width = rect?.width ?? MINI_PICTURE_WIDTH
+  const height = rect?.height ?? MINI_PLAYER_HEIGHT
 
   return (
     <View
@@ -125,13 +122,8 @@ export function VideoHost() {
       style={[
         styles.frame,
         { width, height },
-        rect
-          ? { left: rect.x, top: rect.y }
-          : [
-              styles.dockedFrame,
-              // Placed from the bottom, like the mini player it sits on.
-              { bottom: insets.bottom + TAB_BAR_HEIGHT + MINI_PLAYER_HEIGHT + space.md },
-            ],
+        // It is the mini player's picture, or the player screen's.
+        rect ? { left: rect.x, top: rect.y } : { left: 0, bottom },
       ]}
     >
       <YoutubePlayer
@@ -140,6 +132,8 @@ export function VideoHost() {
         height={height}
         videoId={videoId}
         play={isPlaying}
+        // On Android, YouTube otherwise ignores `play` until the video has been tapped.
+        forceAndroidAutoplay
         onChangeState={(s: string) => {
           if (s === 'paused') setPlaying(false)
           if (s === 'playing') setPlaying(true)
@@ -162,20 +156,6 @@ const styles = StyleSheet.create({
   frame: {
     position: 'absolute',
     overflow: 'hidden',
-    borderRadius: radius.md,
     backgroundColor: '#000',
-  },
-  // Above the mini player, right-aligned — out of the way of list content but
-  // plainly on screen.
-  dockedFrame: {
-    right: space.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairlineLit,
-    // Lifted above the mini player and tab bar.
-    elevation: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.5,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
   },
 })

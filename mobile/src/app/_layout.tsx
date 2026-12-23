@@ -11,24 +11,18 @@ import { Stack } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
-import {
-  useFonts,
-  Figtree_400Regular,
-  Figtree_500Medium,
-  Figtree_600SemiBold,
-  Figtree_700Bold,
-  Figtree_800ExtraBold,
-} from '@expo-google-fonts/figtree'
+import { useFonts } from 'expo-font'
 import { PlayerProvider } from '../lib/player'
 import { AuthProvider } from '../lib/auth'
 import { LikesProvider } from '../lib/likes'
 import { ListenProvider } from '../lib/listenAlong'
 import { HistoryProvider } from '../lib/history'
 import { PlaylistsProvider } from '../lib/playlists'
+import { SongLight, useColor } from '../lib/songLight'
 import { AudioHost } from '../lib/AudioHost'
 import { VideoHost, VideoSlotProvider } from '../lib/VideoHost'
 import { MiniPlayer } from '../ui/MiniPlayer'
-import { color } from '../ui/theme'
+import { font } from '../ui/theme'
 
 SplashScreen.preventAutoHideAsync().catch(() => {})
 
@@ -38,11 +32,10 @@ export const unstable_settings = { anchor: '(tabs)' }
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
-    Figtree_400Regular,
-    Figtree_500Medium,
-    Figtree_600SemiBold,
-    Figtree_700Bold,
-    Figtree_800ExtraBold,
+    [font.regular]: require('../../assets/fonts/Anek-Regular.ttf'),
+    [font.semibold]: require('../../assets/fonts/Anek-SemiBold.ttf'),
+    [font.bold]: require('../../assets/fonts/Anek-Bold.ttf'),
+    [font.title]: require('../../assets/fonts/Anek-Title.ttf'),
   })
 
   useEffect(() => {
@@ -54,7 +47,7 @@ export default function RootLayout() {
   if (!loaded && !error) return null
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: color.ground }}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <AuthProvider>
           <LikesProvider>
@@ -62,40 +55,16 @@ export default function RootLayout() {
             <PlayerProvider>
               <ListenProvider>
               <HistoryProvider>
+              <SongLight>
               <VideoSlotProvider>
               <AudioHost />
               <StatusBar style="light" />
-              <Stack
-                screenOptions={{
-                  headerShown: false,
-                  contentStyle: { backgroundColor: color.ground },
-                }}
-              >
-                <Stack.Screen name="(tabs)" />
-                {/* A pushed screen that slides up, NOT a native modal. A modal is
-                    presented in its own container, which would put it above the
-                    root-level VideoHost and hide the expanded video behind it.
-                    Same gesture and feel, predictable z-order. */}
-                <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
-                <Stack.Screen
-                  name="queue"
-                  options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-                />
-                <Stack.Screen
-                  name="listen/index"
-                  options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-                />
-                {/* Deep-link landings. Not modals: they can be the first screen
-                    the app ever shows, and a modal with nothing behind it has
-                    no way back. */}
-                {/* One room at a time: a second invite takes this screen's place. */}
-                <Stack.Screen name="listen/[code]" dangerouslySingular={() => 'room'} />
-                <Stack.Screen name="play/[source]/[id]" />
-              </Stack>
+              <Screens />
               {/* Above the navigator so they survive every screen change. */}
               <MiniPlayer />
               <VideoHost />
               </VideoSlotProvider>
+              </SongLight>
               </HistoryProvider>
               </ListenProvider>
             </PlayerProvider>
@@ -104,5 +73,38 @@ export default function RootLayout() {
         </AuthProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  )
+}
+
+function Screens() {
+  const color = useColor()
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        contentStyle: { backgroundColor: color.ground },
+      }}
+    >
+      <Stack.Screen name="(tabs)" />
+      {/* A pushed screen that slides up, NOT a native modal. A modal is
+          presented in its own container, which would put it above the
+          root-level VideoHost and hide the expanded video behind it.
+          Same gesture and feel, predictable z-order. */}
+      <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen
+        name="queue"
+        options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+      />
+      <Stack.Screen
+        name="listen/index"
+        options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+      />
+      {/* Deep-link landings. Not modals: they can be the first screen
+          the app ever shows, and a modal with nothing behind it has
+          no way back. */}
+      {/* One room at a time: a second invite takes this screen's place. */}
+      <Stack.Screen name="listen/[code]" dangerouslySingular={() => 'room'} />
+      <Stack.Screen name="play/[source]/[id]" />
+    </Stack>
   )
 }

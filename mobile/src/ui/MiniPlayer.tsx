@@ -6,116 +6,121 @@
 // BottomTabBar means importing from a build-internal path that a minor upgrade
 // can move. On the tabs it sits above the bar; elsewhere, at the bottom edge.
 //
+// Its picture is the video itself when the song comes from YouTube: VideoHost lays
+// the player over it.
+//
 // It carries a hairline progress line rather than a scrubber: at this height a
 // draggable track is a mis-tap waiting to happen, and the full screen is one tap
 // away for anyone who wants to seek.
 
-import { Pressable, View, StyleSheet } from 'react-native'
-import { Image } from 'expo-image'
+import { Pressable, StyleSheet, View } from 'react-native'
 import { useRouter, useSegments } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Play, Pause, SkipForward, Smartphone } from 'lucide-react-native'
-import { usePlayer } from '../lib/player'
+import { Play, Pause, SkipForward } from 'lucide-react-native'
+import { songName } from '@core/songname'
+import { usePlayer, usePosition } from '../lib/player'
+import { themed, useColor } from '../lib/songLight'
+import { Picture } from './Picture'
+import { Room } from './Room'
 import { Txt } from './Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from './theme'
+import { space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from './theme'
 
-/** Screens that show the player themselves, or fill the phone for a moment. */
-const HIDDEN_ON = ['player', 'queue', 'listen', 'play']
+export const MINI_PICTURE_WIDTH = Math.round((MINI_PLAYER_HEIGHT * 16) / 9)
 
-export function MiniPlayer() {
-  const { track, isPlaying, positionSec, toggle, next, needsVideo } = usePlayer()
-  const router = useRouter()
+/** How far the mini player stands above the bottom of the screen. */
+export function useMiniPlayerBottom(): number {
   const insets = useSafeAreaInsets()
   const screen: string = useSegments()[0]
+  return insets.bottom + (screen === '(tabs)' ? TAB_BAR_HEIGHT : 0)
+}
 
-  if (!track || HIDDEN_ON.includes(screen)) return null
+export function MiniPlayer() {
+  const styles = useStyles()
+  const color = useColor()
+  const { track, isPlaying, toggle, next } = usePlayer()
+  const positionSec = usePosition()
+  const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const bottom = useMiniPlayerBottom()
+  const screen: string = useSegments()[0]
 
+  // The player screen has all of this itself.
+  if (!track || screen === 'player') return null
+
+  const { title, by } = songName(track)
   const pct = track.duration > 0 ? Math.min(1, positionSec / track.duration) : 0
+  const onTabs = bottom > insets.bottom
 
   return (
-    <View
-      style={[
-        styles.wrap,
-        screen === '(tabs)'
-          ? { bottom: TAB_BAR_HEIGHT + insets.bottom }
-          : { bottom: 0, paddingBottom: insets.bottom },
-      ]}
-    >
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${pct * 100}%` }]} />
-      </View>
-
+    <View style={[styles.wrap, onTabs ? { bottom } : { bottom: 0, paddingBottom: bottom }]}>
+      <Room tone="window" />
       <Pressable
         style={styles.row}
         onPress={() => router.navigate('/player')}
         accessibilityRole="button"
-        accessibilityLabel={`Now playing ${track.title}. Open player.`}
+        accessibilityLabel={`Now playing ${title}. Open player.`}
       >
-        <Image source={track.artwork} style={styles.art} contentFit="cover" transition={140} />
+        <Picture artwork={track.artwork} width={MINI_PICTURE_WIDTH} height={MINI_PLAYER_HEIGHT} />
 
         <View style={styles.meta}>
-          <Txt variant="label" numberOfLines={1}>
-            {track.title}
+          <Txt variant="card" numberOfLines={1}>
+            {title}
           </Txt>
-          <View style={styles.sub}>
-            {/* Says out loud that this one stops when the screen locks, rather
-                than letting the user discover it by locking the phone. */}
-            {needsVideo && <Smartphone size={10} color={color.dimmer} strokeWidth={2.5} />}
-            <Txt variant="caption" tone="dim" numberOfLines={1} style={styles.artist}>
-              {needsVideo ? 'Video · plays in app' : track.artist}
-            </Txt>
-          </View>
+          <Txt variant="caption" tone="dim" numberOfLines={1}>
+            {by}
+          </Txt>
         </View>
 
         <Pressable
           onPress={toggle}
-          hitSlop={12}
-          style={styles.btn}
+          hitSlop={8}
+          style={styles.play}
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
           {isPlaying ? (
-            <Pause size={19} color={color.text} fill={color.text} />
+            <Pause size={18} color={color.accentFg} fill={color.accentFg} />
           ) : (
-            <Play size={19} color={color.text} fill={color.text} />
+            <Play size={18} color={color.accentFg} fill={color.accentFg} style={{ marginLeft: 2 }} />
           )}
         </Pressable>
 
         <Pressable
           onPress={next}
-          hitSlop={12}
-          style={styles.btn}
+          hitSlop={8}
+          style={styles.next}
           accessibilityRole="button"
-          accessibilityLabel="Next track"
+          accessibilityLabel="Next song"
         >
-          <SkipForward size={18} color={color.dim} fill={color.dim} />
+          <SkipForward size={20} color={color.text} fill={color.text} />
         </Pressable>
       </Pressable>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${pct * 100}%` }]} />
+      </View>
     </View>
   )
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    backgroundColor: color.window,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: color.hairlineLit,
+const useStyles = themed((color) => ({
+  wrap: { position: 'absolute', left: 0, right: 0 },
+  progressTrack: {
+    ...StyleSheet.absoluteFill,
+    bottom: undefined,
+    left: MINI_PICTURE_WIDTH,
+    height: 2,
+    backgroundColor: color.panelStrong,
   },
-  progressTrack: { height: 2, backgroundColor: color.panelStrong },
   progressFill: { height: 2, backgroundColor: color.accent },
-  row: {
-    height: MINI_PLAYER_HEIGHT - 2,
-    flexDirection: 'row',
+  row: { height: MINI_PLAYER_HEIGHT, flexDirection: 'row', alignItems: 'center' },
+  meta: { flex: 1, paddingHorizontal: space.md },
+  play: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
-    gap: space.md,
-    paddingHorizontal: space.md,
+    justifyContent: 'center',
+    backgroundColor: color.accent,
   },
-  art: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: color.panel },
-  meta: { flex: 1, gap: 2 },
-  sub: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  artist: { flex: 1 },
-  btn: { padding: 6 },
-})
+  next: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 6 },
+}))

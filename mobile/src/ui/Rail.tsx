@@ -1,14 +1,14 @@
-// Horizontal rail of artwork cards — the mobile shape of the web app's grid
-// sections. A rail rather than a wrapped grid because a phone fits two cards
-// across, and a two-up grid of six rows buries everything below it.
+// A row of songs to swipe through, shown as film stills — the web app's sections.
 
-import { FlatList, Pressable, View, StyleSheet } from 'react-native'
-import { Image } from 'expo-image'
+import { FlatList, Pressable, View } from 'react-native'
 import type { Track } from '@core/types'
+import { songName } from '@core/songname'
+import { themed } from '../lib/songLight'
+import { Picture } from './Picture'
 import { Txt } from './Txt'
-import { color, radius, space } from './theme'
+import { radius, space, WIDE } from './theme'
 
-const CARD = 138
+const CARD = 226
 
 export function Rail({
   title,
@@ -21,6 +21,7 @@ export function Rail({
   tracks: Track[]
   onPressTrack: (t: Track, list: Track[]) => void
 }) {
+  const styles = useStyles()
   if (!tracks.length) return null
 
   return (
@@ -39,45 +40,44 @@ export function Rail({
         data={tracks}
         keyExtractor={(t) => t.id}
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.railPad}
-        ItemSeparatorComponent={() => <View style={{ width: space.md }} />}
-        renderItem={({ item }) => (
-          <Pressable
-            style={({ pressed }) => [styles.card, pressed && { opacity: 0.7 }]}
-            onPress={() => onPressTrack(item, tracks)}
-            accessibilityRole="button"
-            accessibilityLabel={`Play ${item.title} by ${item.artist}`}
-          >
-            <Image
-              source={item.artwork}
-              style={styles.art}
-              contentFit="cover"
-              transition={160}
-              recyclingKey={item.id}
-            />
-            <Txt variant="label" numberOfLines={1}>
-              {item.title}
-            </Txt>
-            <Txt variant="caption" tone="dim" numberOfLines={1}>
-              {item.artist}
-            </Txt>
-          </Pressable>
-        )}
+        contentContainerStyle={styles.rail}
+        initialNumToRender={3}
+        renderItem={({ item }) => <Card track={item} onPress={() => onPressTrack(item, tracks)} />}
       />
     </View>
   )
 }
 
-const styles = StyleSheet.create({
+function Card({ track, onPress }: { track: Track; onPress: () => void }) {
+  const styles = useStyles()
+  const { title, by } = songName(track)
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && { opacity: 0.7 }]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Play ${title}, ${by}`}
+    >
+      <Picture
+        artwork={track.artwork}
+        width={CARD}
+        height={Math.round(CARD / WIDE)}
+        style={styles.picture}
+      />
+      <Txt variant="card" numberOfLines={1}>
+        {title}
+      </Txt>
+      <Txt variant="caption" tone="dim" numberOfLines={1}>
+        {by}
+      </Txt>
+    </Pressable>
+  )
+}
+
+const useStyles = themed(() => ({
   section: { gap: space.md },
-  head: { paddingHorizontal: space.lg, gap: 2 },
-  railPad: { paddingHorizontal: space.lg },
-  card: { width: CARD, gap: 5 },
-  art: {
-    width: CARD,
-    height: CARD,
-    borderRadius: radius.lg,
-    backgroundColor: color.panel,
-    marginBottom: 3,
-  },
-})
+  head: { paddingHorizontal: space.lg },
+  rail: { paddingHorizontal: space.lg, gap: space.md },
+  card: { width: CARD },
+  picture: { borderRadius: radius.sm, marginBottom: space.sm },
+}))

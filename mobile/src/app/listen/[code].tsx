@@ -7,17 +7,21 @@
 // likely to miss, because the URL arrives before any listener has mounted.
 
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Pressable, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Headphones } from 'lucide-react-native'
 import type { RoomPreview } from '@core/listen'
 import { useAuth } from '../../lib/auth'
 import { useListenAlong } from '../../lib/listenAlong'
+import { themed, useColor } from '../../lib/songLight'
+import { Screen } from '../../ui/Room'
 import { Txt } from '../../ui/Txt'
-import { color, radius, space } from '../../ui/theme'
+import { radius, space } from '../../ui/theme'
 
 export default function JoinRoomScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const params = useLocalSearchParams<{ code: string }>()
   const room = (params.code ?? '').trim().toLowerCase()
   const insets = useSafeAreaInsets()
@@ -75,7 +79,7 @@ export default function JoinRoomScreen() {
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <Screen style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.badge}>
         <Headphones size={26} color={color.accent} />
       </View>
@@ -91,7 +95,7 @@ export default function JoinRoomScreen() {
             onPress={() => setAttempt((n) => n + 1)}
             accessibilityRole="button"
           >
-            <Txt variant="label" style={{ color: color.accentFg }}>
+            <Txt variant="label" tone="accentFg">
               Try again
             </Txt>
           </Pressable>
@@ -123,7 +127,7 @@ export default function JoinRoomScreen() {
             onPress={onSignIn}
             accessibilityRole="button"
           >
-            <Txt variant="label" style={{ color: color.accentFg }}>
+            <Txt variant="label" tone="accentFg">
               Continue with Google
             </Txt>
           </Pressable>
@@ -136,18 +140,17 @@ export default function JoinRoomScreen() {
           </Txt>
         </>
       )}
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   screen: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.sm,
     padding: space.xl,
-    backgroundColor: color.ground,
   },
   badge: {
     width: 58,
@@ -158,7 +161,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.accentWash,
     marginBottom: space.xs,
   },
-  copy: { textAlign: 'center', lineHeight: 19 },
+  copy: { textAlign: 'center' },
   cta: {
     marginTop: space.md,
     paddingVertical: 13,
@@ -169,4 +172,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   plain: { paddingVertical: 13, paddingHorizontal: 26 },
-})
+}))

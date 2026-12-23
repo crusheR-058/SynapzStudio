@@ -1,8 +1,8 @@
 // Text-input dialog.
 //
 // React Native's Alert.prompt is iOS-only — on Android it is undefined, so a
-// button relying on it does nothing at all. Since the target is Google Play,
-// this is a real modal rather than a platform check that silently degrades.
+// button relying on it does nothing at all. This is a real modal rather than a
+// platform check that silently degrades.
 
 import { useEffect, useState } from 'react'
 import {
@@ -14,8 +14,9 @@ import {
   TextInput,
   View,
 } from 'react-native'
+import { themed, useColor } from '../lib/songLight'
 import { Txt } from './Txt'
-import { color, radius, space } from './theme'
+import { font, radius, space } from './theme'
 
 export function Prompt({
   visible,
@@ -34,6 +35,8 @@ export function Prompt({
   onCancel: () => void
   onSubmit: (value: string) => void
 }) {
+  const styles = useStyles()
+  const color = useColor()
   const [value, setValue] = useState(initialValue)
 
   // Reset each time it opens, so a cancelled edit doesn't leak into the next.
@@ -62,7 +65,7 @@ export function Prompt({
             value={value}
             onChangeText={setValue}
             placeholder={placeholder}
-            placeholderTextColor={color.dimmer}
+            placeholderTextColor={color.dim}
             style={styles.input}
             autoFocus
             selectionColor={color.accent}
@@ -81,7 +84,7 @@ export function Prompt({
               disabled={!value.trim()}
               accessibilityRole="button"
             >
-              <Txt variant="label" style={{ color: color.accentFg }}>
+              <Txt variant="label" tone="accentFg">
                 {confirmLabel}
               </Txt>
             </Pressable>
@@ -92,7 +95,7 @@ export function Prompt({
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   backdrop: {
     flex: 1,
     alignItems: 'center',
@@ -108,7 +111,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     backgroundColor: color.window,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairlineLit,
+    borderColor: color.hairline,
   },
   input: {
     height: 46,
@@ -118,10 +121,10 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.hairline,
     color: color.text,
-    fontFamily: 'Figtree_400Regular',
-    fontSize: 15,
+    fontFamily: font.regular,
+    fontSize: 16,
   },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm },
   btn: { paddingVertical: 10, paddingHorizontal: 18, borderRadius: radius.pill },
   confirm: { backgroundColor: color.accent },
-})
+}))

@@ -10,7 +10,6 @@ import {
   Alert,
   Pressable,
   Share,
-  StyleSheet,
   TextInput,
   View,
 } from 'react-native'
@@ -20,10 +19,14 @@ import { ChevronDown, Copy, Headphones, LogOut, Share2, Users } from 'lucide-rea
 import { useAuth } from '../../lib/auth'
 import { useListenAlong } from '../../lib/listenAlong'
 import { goBack } from '../../lib/nav'
+import { themed, useColor } from '../../lib/songLight'
+import { Screen } from '../../ui/Room'
 import { Txt } from '../../ui/Txt'
-import { color, radius, space } from '../../ui/theme'
+import { font, radius, space } from '../../ui/theme'
 
 export default function ListenScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
   const { user, signIn } = useAuth()
   const { mode, code, hostName, members, shareUrl, busy, unshared, host, join, leave } =
@@ -47,14 +50,12 @@ export default function ListenScreen() {
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
+    <Screen style={{ paddingTop: insets.top + space.sm }}>
       <View style={styles.bar}>
         <Pressable onPress={goBack} hitSlop={14} accessibilityLabel="Close">
           <ChevronDown size={26} color={color.text} />
         </Pressable>
-        <Txt variant="micro" tone="dim">
-          LISTEN ALONG
-        </Txt>
+        <Txt variant="label">Listen along</Txt>
         <View style={{ width: 26 }} />
       </View>
 
@@ -68,7 +69,7 @@ export default function ListenScreen() {
             Rooms are tied to your account so friends can see who's hosting.
           </Txt>
           <Pressable style={styles.cta} onPress={() => run(signIn)} accessibilityRole="button">
-            <Txt variant="label" style={{ color: color.accentFg }}>
+            <Txt variant="label" tone="accentFg">
               Continue with Google
             </Txt>
           </Pressable>
@@ -89,7 +90,7 @@ export default function ListenScreen() {
               {busy ? (
                 <ActivityIndicator size="small" color={color.accentFg} />
               ) : (
-                <Txt variant="label" style={{ color: color.accentFg }}>
+                <Txt variant="label" tone="accentFg">
                   Start a room
                 </Txt>
               )}
@@ -103,7 +104,7 @@ export default function ListenScreen() {
                 value={entry}
                 onChangeText={setEntry}
                 placeholder="e.g. k7m2xq4p"
-                placeholderTextColor={color.dimmer}
+                placeholderTextColor={color.dim}
                 style={styles.input}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -124,8 +125,8 @@ export default function ListenScreen() {
       ) : (
         <View style={styles.body}>
           <View style={styles.card}>
-            <Txt variant="micro" tone="accent">
-              {mode === 'hosting' ? 'YOU ARE HOSTING' : `LISTENING WITH ${(hostName ?? '').toUpperCase()}`}
+            <Txt variant="label" tone="accent">
+              {mode === 'hosting' ? 'You are hosting' : `Listening with ${hostName ?? ''}`}
             </Txt>
             <Txt variant="display" style={styles.code}>
               {code}
@@ -182,12 +183,11 @@ export default function ListenScreen() {
           </Pressable>
         </View>
       )}
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
+const useStyles = themed((color) => ({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -206,14 +206,12 @@ const styles = StyleSheet.create({
     backgroundColor: color.accentWash,
     marginBottom: space.xs,
   },
-  copy: { textAlign: 'center', lineHeight: 19 },
+  copy: { textAlign: 'center' },
   card: {
     gap: space.sm,
     padding: space.lg,
     borderRadius: radius.lg,
     backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
   },
   code: { letterSpacing: 3, fontVariant: ['tabular-nums'] },
   cta: {
@@ -230,12 +228,10 @@ const styles = StyleSheet.create({
     height: 46,
     paddingHorizontal: space.md,
     borderRadius: radius.md,
-    backgroundColor: color.window,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
+    backgroundColor: color.panelStrong,
     color: color.text,
-    fontFamily: 'Figtree_400Regular',
-    fontSize: 15,
+    fontFamily: font.regular,
+    fontSize: 16,
     letterSpacing: 1.5,
   },
   joinBtn: {
@@ -269,7 +265,5 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: radius.pill,
     backgroundColor: color.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.accent,
   },
-})
+}))

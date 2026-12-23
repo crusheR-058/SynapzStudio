@@ -2,47 +2,49 @@
 // actually coming next — which matters more here than on desktop, because
 // "Play next" from the track menu is otherwise invisible.
 
-import { FlatList, Pressable, StyleSheet, View } from 'react-native'
+import { FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronDown } from 'lucide-react-native'
 import { goBack } from '../lib/nav'
 import { usePlayer } from '../lib/player'
+import { themed, useColor } from '../lib/songLight'
+import { Screen } from '../ui/Room'
 import { TrackRow } from '../ui/TrackRow'
 import { Txt } from '../ui/Txt'
-import { color, space } from '../ui/theme'
+import { space, MINI_PLAYER_HEIGHT } from '../ui/theme'
 
 export default function QueueScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
   const { queue, index, jumpTo, track } = usePlayer()
 
   const upcoming = index >= 0 ? queue.slice(index + 1) : queue
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
+    <Screen style={{ paddingTop: insets.top + space.sm }}>
       <View style={styles.bar}>
         <Pressable onPress={goBack} hitSlop={14} accessibilityLabel="Close queue">
           <ChevronDown size={26} color={color.text} />
         </Pressable>
-        <Txt variant="micro" tone="dim">
-          QUEUE
-        </Txt>
+        <Txt variant="label">Queue</Txt>
         <View style={{ width: 26 }} />
       </View>
 
       <FlatList
         data={upcoming}
         keyExtractor={(t, i) => `${t.id}:${i}`}
-        contentContainerStyle={{ paddingBottom: space.xxl }}
+        contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + insets.bottom + space.xxl }}
         ListHeaderComponent={
           track ? (
-            <View style={styles.section}>
-              <Txt variant="micro" tone="dim">
-                NOW PLAYING
+            <View>
+              <Txt variant="section" style={styles.next}>
+                Playing now
               </Txt>
               <TrackRow track={track} active onPress={goBack} />
               {upcoming.length > 0 && (
-                <Txt variant="micro" tone="dim" style={styles.next}>
-                  NEXT UP · {upcoming.length}
+                <Txt variant="section" style={styles.next}>
+                  Up next
                 </Txt>
               )}
             </View>
@@ -60,17 +62,16 @@ export default function QueueScreen() {
         ListEmptyComponent={
           <View style={styles.empty}>
             <Txt variant="caption" tone="dim">
-              Nothing queued. Use “Play next” from any track's ⋮ menu.
+              Nothing queued. Use “Play next” from any song's ⋮ menu.
             </Txt>
           </View>
         }
       />
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
+const useStyles = themed(() => ({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -78,7 +79,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingBottom: space.md,
   },
-  section: { gap: space.xs },
-  next: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xs },
+  next: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xs },
   empty: { alignItems: 'center', paddingTop: 60, paddingHorizontal: space.xl },
-})
+}))

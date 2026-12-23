@@ -20,7 +20,7 @@ cd mobile
 npx eas login
 npx eas build:configure          # once, links the project
 
-npx eas build --platform android --profile development   # dev build, has RNTP
+npx eas build --platform android --profile development   # dev build
 npx eas build --platform android --profile preview       # shareable APK
 npx eas build --platform android --profile production    # .aab for Play
 ```
@@ -108,9 +108,9 @@ Feature graphic: 1024 × 500. Use the icon mark on `#0a0a0c`.
 
 ## Before you submit
 
-- [ ] Run on a real device and confirm which audio backend loads (see README)
+- [ ] Run on a real device and confirm Audius songs play on with the phone locked
 - [ ] Confirm YouTube tracks show the video and pause on background
 - [ ] Sign in, create a playlist, like a song, confirm they survive a restart
 - [ ] Test Listen Along with a second account on a second device
 - [ ] Check the privacy policy URL resolves
-- [ ] `npx expo-doctor` — the track-player New Architecture warning is known
+- [ ] `npx expo-doctor`

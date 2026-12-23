@@ -38,7 +38,6 @@ export interface PlayerState {
   queue: Track[]
   index: number
   isPlaying: boolean
-  positionSec: number
   /** True while a YouTube track is loaded: the UI must keep the video on screen. */
   needsVideo: boolean
   /** A Listen Along host picks the songs: the queue doesn't move by itself. */
@@ -79,6 +78,13 @@ export function usePlayer(): PlayerApi {
   if (!v) throw new Error('usePlayer must be used inside <PlayerProvider>')
   return v
 }
+
+/**
+ * Seconds into the song. On its own, because it moves twice a second and
+ * whatever reads it is drawn again each time.
+ */
+const PositionCtx = createContext(0)
+export const usePosition = () => useContext(PositionCtx)
 
 /** A track plays through the embed when it is a YouTube id with no stream URL. */
 export function isEmbedTrack(t: Track | null): boolean {
@@ -259,7 +265,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       queue,
       index,
       isPlaying,
-      positionSec,
       needsVideo: isEmbedTrack(track),
       following,
       playTrack,
@@ -277,11 +282,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       registerEngine,
     }),
     [
-      track, queue, index, isPlaying, positionSec, following,
+      track, queue, index, isPlaying, following,
       playTrack, toggle, next, prev, seek, setPosition, setPlaying, ended, failed,
       playNext, jumpTo, registerEngine,
     ],
   )
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  return (
+    <Ctx.Provider value={value}>
+      <PositionCtx.Provider value={positionSec}>{children}</PositionCtx.Provider>
+    </Ctx.Provider>
+  )
 }

@@ -1,131 +1,122 @@
 // Shared shape for every "a list of tracks with a header" screen — liked songs,
-// a playlist, an artist. They differ only in where the tracks come from and what
-// the header says, so they share one component rather than three near-copies
-// drifting apart.
+// a playlist, an artist, a slice of the catalogue. They differ only in where the
+// tracks come from and what the header says, so they share one component rather
+// than four near-copies drifting apart.
 
-import type { ReactNode } from 'react'
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native'
-import { Image } from 'expo-image'
-import { LinearGradient } from 'expo-linear-gradient'
+import { useState, type ReactNode } from 'react'
+import { ActivityIndicator, FlatList, Pressable, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronLeft, Play, Shuffle } from 'lucide-react-native'
 import type { Track } from '@core/types'
+import { useLook } from '../lib/look'
 import { goBack } from '../lib/nav'
 import { usePlayer } from '../lib/player'
-import { TrackRow } from './TrackRow'
+import { themed, useColor } from '../lib/songLight'
+import { Picture } from './Picture'
+import { Room, Screen } from './Room'
+import { ROW_HEIGHT, TrackRow } from './TrackRow'
+import { TrackMenu } from './TrackMenu'
 import { Txt } from './Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT } from './theme'
+import { radius, space, MINI_PLAYER_HEIGHT } from './theme'
+
+const PICTURE = 290
+const HEAD = 372
 
 export function TrackListScreen({
   title,
   subtitle,
   tracks,
-  artworkUrl,
-  accent,
   headerRight,
   emptyText = 'Nothing here yet.',
-  onTrackMore,
+  removeFrom,
 }: {
   title: string
   subtitle?: string
   /** null means still loading — an empty array means genuinely empty. */
   tracks: Track[] | null
-  artworkUrl?: string
-  /** Fallback tile colour when there is no artwork. */
-  accent?: string
   headerRight?: ReactNode
   emptyText?: string
-  onTrackMore?: (track: Track) => void
+  /** The playlist this is, so that a song's menu can take it out. */
+  removeFrom?: { id: string; name: string }
 }) {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
+  const { width } = useWindowDimensions()
   const { playTrack, track: current } = usePlayer()
-  const cover = artworkUrl || tracks?.find((t) => t.artwork)?.artwork
+  const [menuFor, setMenuFor] = useState<Track | null>(null)
+  const cover = tracks?.find((t) => t.artwork)
+  const look = useLook(cover?.artwork ?? '')
 
   return (
-    <View style={styles.screen}>
+    <Screen>
       <FlatList
         data={tracks ?? []}
         keyExtractor={(t, i) => `${t.id}:${i}`}
+        getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: HEAD + ROW_HEIGHT * i, index: i })}
         contentContainerStyle={{ paddingBottom: MINI_PLAYER_HEIGHT + insets.bottom + space.xxl }}
-        initialNumToRender={14}
+        initialNumToRender={10}
         windowSize={9}
         removeClippedSubviews
         ListHeaderComponent={
-          <View>
-            <View style={styles.hero}>
-              {cover ? (
-                <Image
-                  source={cover}
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  blurRadius={30}
+          <View style={styles.head}>
+            {cover && look !== undefined && (
+              <View style={styles.picture}>
+                <Picture
+                  artwork={cover.artwork}
+                  large={cover.artworkLarge || cover.artwork}
+                  frame={look?.frames[1]}
+                  crop={look?.crop}
+                  width={width}
+                  height={PICTURE}
                 />
-              ) : (
-                <View
-                  style={[StyleSheet.absoluteFill, { backgroundColor: accent ?? color.panelStrong }]}
-                />
-              )}
-              <LinearGradient
-                colors={['transparent', 'rgba(10,10,12,0.7)', color.ground]}
-                style={StyleSheet.absoluteFill}
-              />
-              <View style={[styles.heroInner, { paddingTop: insets.top + space.xxl }]}>
-                <Image
-                  source={cover}
-                  style={[styles.art, !cover && { backgroundColor: accent ?? color.panelStrong }]}
-                  contentFit="cover"
-                  transition={200}
-                />
-                <Txt variant="display" numberOfLines={2} style={styles.center}>
-                  {title}
-                </Txt>
-                <Txt variant="caption" tone="dim">
-                  {tracks === null ? 'Loading…' : (subtitle ?? countLabel(tracks.length))}
-                </Txt>
-              </View>
-            </View>
-
-            {(!!tracks?.length || !!headerRight) && (
-              <View style={styles.actions}>
-                {!!tracks?.length && (
-                  <>
-                    <Pressable
-                      style={styles.play}
-                      onPress={() => playTrack(tracks[0], tracks)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Play ${title}`}
-                    >
-                      <Play size={17} color={color.accentFg} fill={color.accentFg} />
-                      <Txt variant="label" style={{ color: color.accentFg }}>
-                        Play
-                      </Txt>
-                    </Pressable>
-                    <Pressable
-                      style={styles.shuffle}
-                      onPress={() => {
-                        const s = shuffle(tracks)
-                        playTrack(s[0], s)
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Shuffle ${title}`}
-                    >
-                      <Shuffle size={17} color={color.text} />
-                      <Txt variant="label">Shuffle</Txt>
-                    </Pressable>
-                  </>
-                )}
-                {headerRight}
+                <Room fade style={styles.fade} />
               </View>
             )}
+            <Txt variant="display" numberOfLines={2}>
+              {title}
+            </Txt>
+            <Txt tone="dim">
+              {tracks === null ? 'Loading…' : (subtitle ?? countLabel(tracks.length))}
+            </Txt>
+            <View style={styles.actions}>
+              {!!tracks?.length && (
+                <>
+                  <Pressable
+                    style={styles.play}
+                    onPress={() => playTrack(tracks[0], tracks)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Play ${title}`}
+                  >
+                    <Play size={18} color={color.accentFg} fill={color.accentFg} />
+                    <Txt variant="label" tone="accentFg">
+                      Play
+                    </Txt>
+                  </Pressable>
+                  <Pressable
+                    style={styles.button}
+                    onPress={() => {
+                      const s = shuffle(tracks)
+                      playTrack(s[0], s)
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Shuffle ${title}`}
+                  >
+                    <Shuffle size={18} color={color.text} />
+                    <Txt variant="label">Shuffle</Txt>
+                  </Pressable>
+                </>
+              )}
+              {headerRight}
+            </View>
           </View>
         }
-        renderItem={({ item, index }) => (
+        renderItem={({ item }) => (
           <TrackRow
             track={item}
-            index={index}
             active={current?.id === item.id}
             onPress={() => playTrack(item, tracks ?? [item])}
-            onMore={onTrackMore ? () => onTrackMore(item) : undefined}
+            onMore={() => setMenuFor(item)}
           />
         )}
         ListEmptyComponent={
@@ -133,7 +124,7 @@ export function TrackListScreen({
             {tracks === null ? (
               <ActivityIndicator color={color.accent} />
             ) : (
-              <Txt variant="caption" tone="dim" style={styles.center}>
+              <Txt tone="dim" style={styles.center}>
                 {emptyText}
               </Txt>
             )}
@@ -144,22 +135,24 @@ export function TrackListScreen({
       <Pressable
         onPress={goBack}
         style={[styles.back, { top: insets.top + space.sm }]}
-        hitSlop={12}
+        hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel="Go back"
       >
         <ChevronLeft size={24} color={color.text} />
       </Pressable>
-    </View>
+
+      <TrackMenu track={menuFor} onClose={() => setMenuFor(null)} removeFrom={removeFrom} />
+    </Screen>
   )
 }
 
 function countLabel(n: number): string {
-  return `${n} ${n === 1 ? 'song' : 'songs'}`
+  return `${n.toLocaleString()} ${n === 1 ? 'song' : 'songs'}`
 }
 
 /** Fisher-Yates on a copy — never reorder the caller's array in place. */
-export function shuffle<T>(list: T[]): T[] {
+function shuffle<T>(list: T[]): T[] {
   const out = [...list]
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -168,54 +161,44 @@ export function shuffle<T>(list: T[]): T[] {
   return out
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
-  hero: { height: 300, justifyContent: 'flex-end', backgroundColor: color.panel },
-  heroInner: { alignItems: 'center', gap: 6, paddingBottom: space.lg, paddingHorizontal: space.xl },
-  art: {
-    width: 150,
-    height: 150,
-    borderRadius: radius.lg,
-    backgroundColor: color.panelStrong,
-    marginBottom: space.sm,
-  },
-  center: { textAlign: 'center' },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
+const useStyles = themed((color) => ({
+  head: {
+    height: HEAD,
+    justifyContent: 'flex-end',
     paddingHorizontal: space.lg,
-    paddingBottom: space.lg,
+    paddingBottom: space.md,
   },
+  picture: { position: 'absolute', top: 0, left: 0 },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 200 },
+  center: { textAlign: 'center' },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, marginTop: space.md },
   play: {
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingVertical: 11,
+    gap: space.sm,
     paddingHorizontal: 22,
     borderRadius: radius.pill,
     backgroundColor: color.accent,
   },
-  shuffle: {
+  button: {
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingVertical: 11,
-    paddingHorizontal: 20,
+    gap: space.sm,
+    paddingHorizontal: 18,
     borderRadius: radius.pill,
-    backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
+    backgroundColor: color.panelStrong,
   },
   back: {
     position: 'absolute',
     left: space.md,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(10,10,12,0.55)',
+    backgroundColor: `${color.ground}99`,
   },
   empty: { alignItems: 'center', paddingTop: space.xl, paddingHorizontal: space.xl },
-})
+}))

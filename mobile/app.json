@@ -7,7 +7,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "synapz",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0a0a0c",
+    "backgroundColor": "#331314",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.synapz.music"
@@ -20,6 +20,12 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.VIBRATE"
+      ],
       "intentFilters": [
         {
           "action": "VIEW",
@@ -45,7 +51,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0a0a0c",
+          "backgroundColor": "#331314",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }

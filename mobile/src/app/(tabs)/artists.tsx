@@ -3,17 +3,29 @@
 // full track list.
 
 import { useCallback, useMemo, useState } from 'react'
-import { FlatList, Pressable, ScrollView, View, StyleSheet, ActivityIndicator } from 'react-native'
-import { Image } from 'expo-image'
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { loadArtists, loadScenes, loadTracks, type IndianArtist } from '../../lib/catalog'
+import { themed, useColor } from '../../lib/songLight'
+import { Picture } from '../../ui/Picture'
+import { Screen } from '../../ui/Room'
 import { Txt } from '../../ui/Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
+import { radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
 
 export default function ArtistsScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
   const router = useRouter()
+  const card = Math.floor((useWindowDimensions().width - space.lg * 2 - space.md) / 2)
   const [artists, setArtists] = useState<IndianArtist[]>([])
   const [scenes, setScenes] = useState<string[]>([])
   const [scene, setScene] = useState<string | null>(null)
@@ -62,33 +74,33 @@ export default function ArtistsScreen() {
 
   if (error) {
     return (
-      <View style={[styles.screen, styles.center, { paddingTop: insets.top }]}>
+      <Screen style={styles.center}>
         <Txt variant="section">Couldn't load the catalogue</Txt>
         <Txt variant="caption" tone="dim">
           Check your connection and try again.
         </Txt>
         <Pressable style={styles.retry} onPress={load} accessibilityRole="button">
-          <Txt variant="label" style={{ color: color.accentFg }}>
+          <Txt variant="label" tone="accentFg">
             Try again
           </Txt>
         </Pressable>
-      </View>
+      </Screen>
     )
   }
 
   if (empty) {
     return (
-      <View style={[styles.screen, styles.center, { paddingTop: insets.top }]}>
+      <Screen style={styles.center}>
         <ActivityIndicator color={color.accent} />
         <Txt variant="caption" tone="dim">
-          Loading 7,336 tracks…
+          Loading the artists…
         </Txt>
-      </View>
+      </Screen>
     )
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + space.md }]}>
+    <Screen style={{ paddingTop: insets.top + space.md }}>
       <View style={styles.head}>
         <Txt variant="display">Artists</Txt>
         <Txt variant="caption" tone="dim">
@@ -112,7 +124,7 @@ export default function ArtistsScreen() {
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
             >
-              <Txt variant="label" tone={on ? 'text' : 'dim'}>
+              <Txt variant="label" tone={on ? 'accentFg' : 'text'}>
                 {s}
               </Txt>
             </Pressable>
@@ -138,13 +150,13 @@ export default function ArtistsScreen() {
               accessibilityRole="button"
               accessibilityLabel={`${item.name}, ${item.count} songs`}
             >
-              <Image
-                source={covers.get(item.name.trim().toLowerCase())}
-                style={styles.avatar}
-                contentFit="cover"
-                transition={160}
+              <Picture
+                artwork={covers.get(item.name.trim().toLowerCase()) ?? ''}
+                width={card}
+                height={Math.round(card * 0.62)}
+                style={styles.picture}
               />
-              <Txt variant="label" numberOfLines={1}>
+              <Txt variant="card" numberOfLines={1}>
                 {item.name}
               </Txt>
               <Txt variant="caption" tone="dim">
@@ -156,12 +168,11 @@ export default function ArtistsScreen() {
           )
         }
       />
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
+const useStyles = themed((color) => ({
   center: { alignItems: 'center', justifyContent: 'center', gap: space.sm },
   retry: {
     marginTop: space.sm,
@@ -171,24 +182,17 @@ const styles = StyleSheet.create({
     backgroundColor: color.accent,
   },
   head: { paddingHorizontal: space.lg, paddingBottom: space.md, gap: 2 },
-  scenesRow: { flexGrow: 0, marginBottom: space.lg },
+  scenesRow: { flexGrow: 0, flexShrink: 0, marginBottom: space.lg },
   scenes: { paddingHorizontal: space.lg, gap: space.sm },
   scene: {
-    paddingVertical: 7,
-    paddingHorizontal: 13,
+    height: 37,
+    justifyContent: 'center',
+    paddingHorizontal: 15,
     borderRadius: radius.pill,
-    backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
+    backgroundColor: color.panelStrong,
   },
-  sceneOn: { backgroundColor: color.accentWash, borderColor: color.accent },
-  col: { gap: space.lg },
-  card: { flex: 1, gap: 4 },
-  avatar: {
-    width: '100%',
-    aspectRatio: 1,
-    borderRadius: radius.lg,
-    backgroundColor: color.panel,
-    marginBottom: 4,
-  },
-})
+  sceneOn: { backgroundColor: color.accent },
+  col: { gap: space.md },
+  card: { flex: 1 },
+  picture: { borderRadius: radius.sm, marginBottom: space.sm },
+}))

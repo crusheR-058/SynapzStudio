@@ -11,9 +11,9 @@
 // back for one frame and then jumps forward again.
 
 import { useRef, useState } from 'react'
-import { View, StyleSheet } from 'react-native'
+import { View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
-import { color } from './theme'
+import { themed } from '../lib/songLight'
 
 const HOLD_MS = 1200
 
@@ -26,6 +26,7 @@ export function SeekBar({
   durationSec: number
   onSeek: (sec: number) => void
 }) {
+  const styles = useStyles()
   const [width, setWidth] = useState(0)
   const [dragX, setDragX] = useState<number | null>(null)
   const holdUntil = useRef(0)
@@ -89,12 +90,12 @@ export function SeekBar({
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   hit: { height: 30, justifyContent: 'center' },
   track: {
     height: 4,
     borderRadius: 2,
-    backgroundColor: color.panelStrong,
+    backgroundColor: color.panelHover,
     overflow: 'hidden',
   },
   fill: { height: 4, backgroundColor: color.accent },
@@ -105,10 +106,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: color.accent,
     marginLeft: -6,
-    shadowColor: color.accent,
-    shadowOpacity: 0.8,
-    shadowRadius: 6,
-    elevation: 4,
   },
   knobActive: { transform: [{ scale: 1.35 }] },
-})
+}))

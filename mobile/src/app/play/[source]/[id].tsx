@@ -6,15 +6,19 @@
 // network for Audius, whose audio lives behind a resolved stream URL.
 
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Pressable } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { parseTrackRef, resolveTrackRef } from '@core/tracklink'
 import { usePlayer } from '../../../lib/player'
+import { themed, useColor } from '../../../lib/songLight'
+import { Screen } from '../../../ui/Room'
 import { Txt } from '../../../ui/Txt'
-import { color, radius, space } from '../../../ui/theme'
+import { radius, space } from '../../../ui/theme'
 
 export default function PlayLinkScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const params = useLocalSearchParams<{ source: string; id: string; t?: string; a?: string; d?: string }>()
   const insets = useSafeAreaInsets()
   const router = useRouter()
@@ -67,7 +71,7 @@ export default function PlayLinkScreen() {
   }, [params.source, params.id, params.t, params.a, params.d, router])
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <Screen style={[styles.screen, { paddingTop: insets.top }]}>
       {failed ? (
         <>
           <Txt variant="section">Couldn't open that track</Txt>
@@ -75,7 +79,7 @@ export default function PlayLinkScreen() {
             The link may be old or incomplete.
           </Txt>
           <Pressable style={styles.cta} onPress={() => router.dismissTo('/')}>
-            <Txt variant="label" style={{ color: color.accentFg }}>
+            <Txt variant="label" tone="accentFg">
               Go to Home
             </Txt>
           </Pressable>
@@ -88,18 +92,17 @@ export default function PlayLinkScreen() {
           </Txt>
         </>
       )}
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   screen: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.sm,
     padding: space.xl,
-    backgroundColor: color.ground,
   },
   copy: { textAlign: 'center' },
   cta: {
@@ -109,4 +112,4 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: color.accent,
   },
-})
+}))

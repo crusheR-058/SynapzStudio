@@ -7,7 +7,7 @@
 //   synapz:///listen/k7m2xq4p   host is EMPTY, path is "/listen/k7m2xq4p"
 //
 // The first is what the desktop app and the Discord buttons mint (see
-// electron/main.cjs, which routes on u.hostname); the second is what
+// src-tauri/src/links.rs, which routes on the host); the second is what
 // Linking.createURL and Expo's dev tooling produce. Handed over unchanged, the
 // first matches no route and lands on the unmatched screen.
 //

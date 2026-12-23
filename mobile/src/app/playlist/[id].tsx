@@ -1,25 +1,24 @@
 // One of the user's playlists. The name also arrives as a query param, so the
 // header has a title even when the playlist itself isn't on this phone.
 
-import { useCallback, useState } from 'react'
-import { Alert, Pressable, StyleSheet } from 'react-native'
+import { useCallback } from 'react'
+import { Alert, Pressable } from 'react-native'
 import { useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { Trash2 } from 'lucide-react-native'
-import type { Track } from '@core/types'
 import { goBack } from '../../lib/nav'
 import { usePlaylists } from '../../lib/playlists'
-import { TrackMenu } from '../../ui/TrackMenu'
-import { Txt } from '../../ui/Txt'
+import { themed, useColor } from '../../lib/songLight'
 import { TrackListScreen } from '../../ui/TrackListScreen'
-import { color, radius, space } from '../../ui/theme'
+import { radius } from '../../ui/theme'
 
 export default function PlaylistScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const params = useLocalSearchParams<{ id: string; name?: string }>()
   const { id } = params
   const { playlists, remove, sync } = usePlaylists()
   const playlist = playlists.find((p) => p.id === id)
   const name = playlist?.name ?? params.name
-  const [menuFor, setMenuFor] = useState<Track | null>(null)
 
   useFocusEffect(
     useCallback(() => {
@@ -42,11 +41,10 @@ export default function PlaylistScreen() {
   }
 
   return (
-    <>
     <TrackListScreen
       title={name ?? 'Playlist'}
       tracks={playlist?.tracks ?? []}
-      emptyText="This playlist is empty. Add songs from the ⋮ menu on any track."
+      emptyText="This playlist is empty. Add songs from the ⋮ menu on any song."
       headerRight={
         <Pressable
           onPress={confirmDelete}
@@ -54,34 +52,22 @@ export default function PlaylistScreen() {
           accessibilityRole="button"
           accessibilityLabel="Delete playlist"
         >
-          <Trash2 size={16} color={color.dim} />
-          <Txt variant="label" tone="dim">
-            Delete
-          </Txt>
+          <Trash2 size={18} color={color.dim} />
         </Pressable>
       }
-      onTrackMore={setMenuFor}
-    />
-    <TrackMenu
-      track={menuFor}
-      onClose={() => setMenuFor(null)}
       removeFrom={{ id, name: name ?? 'this playlist' }}
     />
-    </>
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   delete: {
-    flexDirection: 'row',
+    width: 44,
+    height: 44,
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    paddingHorizontal: 16,
+    justifyContent: 'center',
     borderRadius: radius.pill,
-    backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
+    backgroundColor: color.panelStrong,
     marginLeft: 'auto',
   },
-})
+}))

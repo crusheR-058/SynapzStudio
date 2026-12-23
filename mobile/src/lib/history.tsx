@@ -21,7 +21,7 @@ import type { Track } from '@core/types'
 import { cleanTracks } from '@core/track'
 import { cloudFetchHistory, cloudRecordPlay } from '@core/cloud'
 import { useAuth } from './auth'
-import { usePlayer } from './player'
+import { usePlayer, usePosition } from './player'
 
 const KEY = 'synapz.history.v1'
 /** Whose plays those are. Not set for a listener who never signed in. */
@@ -43,7 +43,8 @@ export function useHistory(): HistoryApi {
 export function HistoryProvider({ children }: { children: ReactNode }) {
   const [history, setHistory] = useState<Track[]>([])
   const { user, signedOut } = useAuth()
-  const { track, isPlaying, positionSec } = usePlayer()
+  const { track, isPlaying } = usePlayer()
+  const positionSec = usePosition()
 
   const [hydrated, setHydrated] = useState(false)
   const owner = useRef<string | null>(null)

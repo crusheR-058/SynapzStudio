@@ -1,41 +1,52 @@
-// Design tokens ported from the web app's src/styles/theme.css so both clients
-// read as one product. Values are copied deliberately rather than approximated:
-// if the web theme changes, change it here too.
+// Design tokens, the same as the web app's (src/styles/theme.css): if they change
+// there, change them here too.
 //
-// The web theme is "Always dark" — there is no light mode to port, and adding
-// one on mobile only would make the two apps diverge.
+// The app takes its colours from the picture of the song on show: a deep hue for
+// surfaces (room) and a bright one for accents (light). lib/songLight.tsx finds
+// them; screens read the result with useColor(). Always dark.
 
-export const color = {
-  /** Elevation ladder: ground → window → card → pressed. */
-  ground: '#0a0a0c',
-  window: '#121214',
-  panel: '#17171b',
-  panelStrong: '#202026',
-  panelHover: '#28282f',
+/** OKLCH as React Native writes a colour. What a screen can't show is clipped. */
+export function oklch(L: number, C: number, hue: number, alpha = 1): string {
+  const a = C * Math.cos((hue * Math.PI) / 180)
+  const b = C * Math.sin((hue * Math.PI) / 180)
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))
+  const hex = [...linear, alpha].map((v) =>
+    Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0'),
+  )
+  return `#${hex.slice(0, alpha === 1 ? 3 : 4).join('')}`
+}
 
-  hairline: 'rgba(255,255,255,0.07)',
-  hairlineLit: 'rgba(255,255,255,0.14)',
+export const colorsFor = (room: number, light: number) => ({
+  /** Behind everything. */
+  ground: oklch(0.235, 0.052, room),
+  /** Solid and lifted off it: the tab bar, the mini player, menus. */
+  window: oklch(0.305, 0.06, room),
+  panel: oklch(0.8, 0.05, room, 0.09),
+  panelStrong: oklch(0.8, 0.05, room, 0.16),
+  panelHover: oklch(0.8, 0.05, room, 0.22),
+  hairline: oklch(0.8, 0.05, room, 0.16),
 
-  text: '#ffffff',
-  dim: '#a0a0a8',
-  dimmer: '#6e6e78',
+  text: oklch(0.97, 0.012, light),
+  dim: oklch(0.78, 0.035, light),
 
-  accent: '#ff2e4c',
-  accentHover: '#ff5066',
-  accent2: '#ff7081',
-  accentFg: '#ffffff',
-  /** rgba(accent, .5) — the halo the web app puts behind play buttons. */
-  glow: 'rgba(255,46,76,0.5)',
-  accentWash: 'rgba(255,46,76,0.12)',
+  /** Play buttons, the current song, progress; accentFg is what stands on it. */
+  accent: oklch(0.84, 0.125, light),
+  accentFg: oklch(0.2, 0.04, room),
+  accentWash: oklch(0.84, 0.125, light, 0.16),
+})
 
-  /** Gradient stops for the play button (web: --play-gradient). */
-  playGradient: ['#ff3b4e', '#b00d22'] as const,
-} as const
+export type Colors = ReturnType<typeof colorsFor>
 
 export const radius = {
   sm: 6,
   md: 10,
-  /** Web's --radius: 0.75rem. */
   lg: 12,
   xl: 18,
   pill: 999,
@@ -51,29 +62,30 @@ export const space = {
 } as const
 
 /**
- * Figtree, the same face the web app loads — bundled through
- * @expo-google-fonts/figtree rather than fetched, so it renders identically
- * offline and there is no flash of a fallback face.
+ * Anek, the web app's typeface, in the four cuts used here (assets/fonts). The
+ * Devanagari family, because it also has the Latin letters: Hindi titles and lyrics
+ * match. "Title" is the narrow, heavy cut that song names are set in.
  */
 export const font = {
-  regular: 'Figtree_400Regular',
-  medium: 'Figtree_500Medium',
-  semibold: 'Figtree_600SemiBold',
-  bold: 'Figtree_700Bold',
-  black: 'Figtree_800ExtraBold',
+  regular: 'Anek-Regular',
+  semibold: 'Anek-SemiBold',
+  bold: 'Anek-Bold',
+  title: 'Anek-Title',
 } as const
 
 export const typo = {
-  display: { fontFamily: font.black, fontSize: 30, letterSpacing: -0.7, lineHeight: 34 },
-  title: { fontFamily: font.bold, fontSize: 21, letterSpacing: -0.4, lineHeight: 26 },
-  section: { fontFamily: font.bold, fontSize: 17, letterSpacing: -0.2, lineHeight: 22 },
-  body: { fontFamily: font.regular, fontSize: 15, lineHeight: 20 },
-  bodyMed: { fontFamily: font.medium, fontSize: 15, lineHeight: 20 },
-  label: { fontFamily: font.semibold, fontSize: 13, lineHeight: 17 },
-  caption: { fontFamily: font.regular, fontSize: 12.5, lineHeight: 16 },
-  micro: { fontFamily: font.semibold, fontSize: 10.5, letterSpacing: 0.9, lineHeight: 14 },
+  display: { fontFamily: font.title, fontSize: 40, lineHeight: 48 },
+  title: { fontFamily: font.title, fontSize: 34, lineHeight: 41 },
+  section: { fontFamily: font.bold, fontSize: 20, lineHeight: 26 },
+  card: { fontFamily: font.title, fontSize: 18, lineHeight: 23 },
+  body: { fontFamily: font.regular, fontSize: 16, lineHeight: 22 },
+  bodyMed: { fontFamily: font.semibold, fontSize: 16, lineHeight: 21 },
+  label: { fontFamily: font.semibold, fontSize: 15, lineHeight: 20 },
+  caption: { fontFamily: font.regular, fontSize: 14, lineHeight: 18 },
 } as const
 
 /** Height of the mini player; screens pad their scroll content by this. */
-export const MINI_PLAYER_HEIGHT = 60
+export const MINI_PLAYER_HEIGHT = 74
 export const TAB_BAR_HEIGHT = 58
+/** The shape of a film: how much wider than high the pictures are. */
+export const WIDE = 2.39

@@ -17,18 +17,24 @@ import {
 import { Image } from 'expo-image'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Heart, ListMusic, LogOut, Plus } from 'lucide-react-native'
+import { Heart, LogOut, Plus } from 'lucide-react-native'
 import { sendUnsent } from '@core/unsent'
 import { useAuth } from '../../lib/auth'
 import { useLikes } from '../../lib/likes'
 import { useListenAlong } from '../../lib/listenAlong'
 import { usePlaylists } from '../../lib/playlists'
+import { themed, useColor } from '../../lib/songLight'
 import { supabaseEnabled } from '../../lib/supabase'
+import { Picture } from '../../ui/Picture'
 import { Prompt } from '../../ui/Prompt'
+import { Screen } from '../../ui/Room'
+import { THUMB } from '../../ui/TrackRow'
 import { Txt } from '../../ui/Txt'
-import { color, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
+import { radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
 
 export default function LibraryScreen() {
+  const styles = useStyles()
+  const color = useColor()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { user, loading, signIn, signOut } = useAuth()
@@ -93,12 +99,12 @@ export default function LibraryScreen() {
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + space.md }]}>
+    <Screen style={{ paddingTop: insets.top + space.md }}>
       <View style={styles.head}>
         <Txt variant="display">Library</Txt>
         {user ? (
           <Pressable onPress={onSignOut} hitSlop={10} accessibilityLabel="Sign out">
-            <LogOut size={19} color={color.dimmer} />
+            <LogOut size={19} color={color.dim} />
           </Pressable>
         ) : null}
       </View>
@@ -110,9 +116,9 @@ export default function LibraryScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            tintColor={color.dim}
-            colors={[color.accent]}
-            progressBackgroundColor={color.panel}
+            tintColor={color.accent}
+            colors={[color.accentFg]}
+            progressBackgroundColor={color.accent}
             onRefresh={onRefresh}
           />
         }
@@ -151,7 +157,7 @@ export default function LibraryScreen() {
                 <Txt variant="bodyMed">Liked songs</Txt>
                 <Txt variant="caption" tone="dim">
                   {likes.length === 0
-                    ? 'Tap the heart on any track'
+                    ? 'Tap the heart on any song'
                     : `${likes.length} ${likes.length === 1 ? 'song' : 'songs'}${user ? ' · synced' : ' · on this device'}`}
                 </Txt>
               </View>
@@ -181,15 +187,17 @@ export default function LibraryScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Playlist ${item.name}`}
           >
-            <View style={styles.icon}>
-              <ListMusic size={19} color={color.dim} />
-            </View>
+            <Picture
+              artwork={item.tracks[0]?.artwork ?? ''}
+              {...THUMB}
+              style={{ borderRadius: 5 }}
+            />
             <View style={{ flex: 1 }}>
               <Txt variant="bodyMed" numberOfLines={1}>
                 {item.name}
               </Txt>
               <Txt variant="caption" tone="dim">
-                Playlist
+                {item.tracks.length} {item.tracks.length === 1 ? 'song' : 'songs'}
               </Txt>
             </View>
           </Pressable>
@@ -224,7 +232,7 @@ export default function LibraryScreen() {
                   {busy ? (
                     <ActivityIndicator size="small" color={color.accentFg} />
                   ) : (
-                    <Txt variant="label" style={{ color: color.accentFg }}>
+                    <Txt variant="label" tone="accentFg">
                       Continue with Google
                     </Txt>
                   )}
@@ -243,12 +251,11 @@ export default function LibraryScreen() {
         onCancel={() => setNaming(false)}
         onSubmit={onCreate}
       />
-    </View>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.ground },
+const useStyles = themed((color) => ({
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -265,8 +272,6 @@ const styles = StyleSheet.create({
     padding: space.md,
     borderRadius: radius.lg,
     backgroundColor: color.panel,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairline,
   },
   avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: color.panelStrong },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },
@@ -279,16 +284,15 @@ const styles = StyleSheet.create({
   },
   pressed: { backgroundColor: color.panel },
   icon: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.sm,
+    ...THUMB,
+    borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.panel,
   },
   empty: { alignItems: 'center', paddingTop: space.xl, paddingHorizontal: space.xl },
   signin: { alignItems: 'center', gap: space.sm, paddingTop: 50, paddingHorizontal: space.xl },
-  copy: { textAlign: 'center', lineHeight: 19 },
+  copy: { textAlign: 'center' },
   cta: {
     marginTop: space.sm,
     paddingVertical: 13,
@@ -298,4 +302,4 @@ const styles = StyleSheet.create({
     minWidth: 220,
     alignItems: 'center',
   },
-})
+}))

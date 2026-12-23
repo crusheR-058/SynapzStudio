@@ -10,15 +10,18 @@
 
 import { useEffect, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
-import { Image } from 'expo-image'
 import { Heart, ListMusic, ListPlus, Plus, Trash2 } from 'lucide-react-native'
 import type { Track } from '@core/types'
+import { songName } from '@core/songname'
 import { useAuth } from '../lib/auth'
 import { useLikes } from '../lib/likes'
 import { usePlayer } from '../lib/player'
 import { usePlaylists } from '../lib/playlists'
+import { themed, useColor } from '../lib/songLight'
+import { Picture } from './Picture'
+import { THUMB } from './TrackRow'
 import { Txt } from './Txt'
-import { color, radius, space } from './theme'
+import { radius, space } from './theme'
 
 export function TrackMenu({
   track,
@@ -31,6 +34,8 @@ export function TrackMenu({
   onClose: () => void
   removeFrom?: { id: string; name: string }
 }) {
+  const styles = useStyles()
+  const color = useColor()
   const { isLiked, toggle } = useLikes()
   const { user } = useAuth()
   const { playNext } = usePlayer()
@@ -62,6 +67,7 @@ export function TrackMenu({
   }
 
   const liked = track ? isLiked(track.id) : false
+  const name = track && songName(track)
 
   return (
     <Modal visible={!!track} transparent animationType="slide" onRequestClose={onClose}>
@@ -70,15 +76,15 @@ export function TrackMenu({
         <View style={styles.sheet}>
           <View style={styles.grabber} />
 
-          {track && (
+          {track && name && (
             <View style={styles.header}>
-              <Image source={track.artwork} style={styles.art} contentFit="cover" />
+              <Picture artwork={track.artwork} {...THUMB} style={{ borderRadius: 5 }} />
               <View style={{ flex: 1 }}>
                 <Txt variant="bodyMed" numberOfLines={1}>
-                  {track.title}
+                  {name.title}
                 </Txt>
                 <Txt variant="caption" tone="dim" numberOfLines={1}>
-                  {track.artist}
+                  {name.by}
                 </Txt>
               </View>
             </View>
@@ -86,8 +92,8 @@ export function TrackMenu({
 
           {picking ? (
             <View style={styles.picker}>
-              <Txt variant="micro" tone="dim">
-                ADD TO PLAYLIST
+              <Txt variant="label" tone="dim">
+                Add to playlist
               </Txt>
               {playlists.length === 0 ? (
                 <Txt variant="caption" tone="dim" style={{ paddingVertical: space.md }}>
@@ -177,7 +183,7 @@ export function TrackMenu({
                 <View style={{ flex: 1 }}>
                   <Txt variant="bodyMed">Add to playlist</Txt>
                   {!user && (
-                    <Txt variant="caption" tone="dimmer">
+                    <Txt variant="caption" tone="dim">
                       Sign in to use playlists
                     </Txt>
                   )}
@@ -191,7 +197,7 @@ export function TrackMenu({
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((color) => ({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' },
   sheet: {
     backgroundColor: color.window,
@@ -199,7 +205,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radius.xl,
     paddingBottom: space.xxl,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: color.hairlineLit,
+    borderTopColor: color.hairline,
   },
   grabber: {
     alignSelf: 'center',
@@ -219,7 +225,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.hairline,
   },
-  art: { width: 46, height: 46, borderRadius: radius.sm, backgroundColor: color.panel },
   actions: { paddingTop: space.sm },
   picker: { paddingTop: space.md, paddingHorizontal: space.lg, gap: space.xs },
   item: {
@@ -231,4 +236,4 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   pressed: { backgroundColor: color.panel },
-})
+}))

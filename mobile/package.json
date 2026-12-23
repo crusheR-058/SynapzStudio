@@ -3,7 +3,6 @@
   "main": "index.js",
   "version": "1.0.0",
   "dependencies": {
-    "@expo-google-fonts/figtree": "^0.4.1",
     "@expo/ui": "~57.0.10",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@supabase/supabase-js": "^2.112.3",
@@ -28,6 +27,7 @@
     "expo-symbols": "~57.0.2",
     "expo-system-ui": "~57.0.2",
     "expo-web-browser": "~57.0.2",
+    "jpeg-js": "^0.4.4",
     "lucide-react-native": "^1.31.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -49,9 +49,9 @@
   },
   "scripts": {
     "start": "expo start",
-    "reset-project": "node ./scripts/reset-project.js",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "apk": "node scripts/apk.mjs",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint"
   },

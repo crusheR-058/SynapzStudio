@@ -11,25 +11,30 @@
 import { Tabs } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Home, Search, Mic2, Library } from 'lucide-react-native'
-import { color, font, TAB_BAR_HEIGHT } from '../../ui/theme'
+import { useColor } from '../../lib/songLight'
+import { Room } from '../../ui/Room'
+import { font, TAB_BAR_HEIGHT } from '../../ui/theme'
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets()
+  const color = useColor()
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: color.accent,
-        tabBarInactiveTintColor: color.dimmer,
+        tabBarActiveTintColor: color.text,
+        tabBarInactiveTintColor: color.dim,
+        tabBarBackground: () => <Room tone="window" />,
         tabBarStyle: {
-          backgroundColor: color.window,
+          backgroundColor: 'transparent',
           borderTopWidth: 0,
+          elevation: 0,
           height: TAB_BAR_HEIGHT + insets.bottom,
           paddingBottom: insets.bottom + 6,
           paddingTop: 6,
         },
-        tabBarLabelStyle: { fontFamily: font.semibold, fontSize: 10.5, letterSpacing: 0.2 },
+        tabBarLabelStyle: { fontFamily: font.semibold, fontSize: 12 },
         sceneStyle: { backgroundColor: color.ground },
       }}
     >
