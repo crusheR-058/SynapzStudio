@@ -41,6 +41,40 @@ test('drops the singer from the name, and search bait', () => {
   )
 })
 
+test('drops how sharp the picture is, but not a name like it', () => {
+  assert.deepEqual(name('Main Sharabi (8K/4K Video) Cocktail | Saif', 'Yo Yo Honey Singh'), [
+    'Main Sharabi',
+    'Cocktail · Yo Yo Honey Singh',
+  ])
+  assert.equal(name('Blue Eyes 8K Full Video Song | Yo Yo Honey Singh', 'T-Series')[0], 'Blue Eyes')
+  assert.equal(name('Bruno Mars - 24K Magic (Official Music Video)', 'Bruno Mars')[0], '24K Magic')
+})
+
+test('drops "full song" from the middle of a title, with the film after it', () => {
+  assert.deepEqual(name('Badtameez Dil Full Song HD Yeh Jawaani Hai Deewani | PRITAM | Ranbir Kapoor', 'T-Series'), [
+    'Badtameez Dil',
+    'Yeh Jawaani Hai Deewani',
+  ])
+  assert.deepEqual(name('Chalte Chalte - Full Song | Mohabbatein | Uday Chopra', 'YRF'), ['Chalte Chalte', 'Mohabbatein'])
+  assert.deepEqual(name('Jimikki Ponnu Full Video Song (Tamil) | Varisu', 'Jonita Gandhi'), [
+    'Jimikki Ponnu (Tamil)',
+    'Varisu · Jonita Gandhi',
+  ])
+})
+
+test('drops "full video song" in Hindi, as YouTube translates it', () => {
+  assert.deepEqual(name('बलम पिचकारी पूरा गाना वीडियो ये जवानी है दीवानी | रणबीर कपूर, दीपिका पादुकोण', 'T-Series'), [
+    'बलम पिचकारी',
+    'ये जवानी है दीवानी',
+  ])
+  assert.deepEqual(name("आधिकारिक: 'मनवा लागे' पूरा वीडियो गाना | हैप्पी न्यू ईयर", 'T-Series'), [
+    'मनवा लागे',
+    'हैप्पी न्यू ईयर',
+  ])
+  assert.deepEqual(name('मसकली [पूरा गाना] - दिल्ली 6', 'T-Series'), ['मसकली', 'दिल्ली 6'])
+  assert.equal(name('गाना गाओ | फिल्म', 'T-Series')[0], 'गाना गाओ')
+})
+
 test('keeps what tells two versions, or two people, apart', () => {
   assert.equal(name('Darkhaast [Slowed+Reverb] | Arijit Singh', 'DH')[0], 'Darkhaast (Slowed+Reverb)')
   assert.equal(name('Drake - Fair Trade (Audio) ft. Travis Scott', 'Drake')[0], 'Fair Trade ft. Travis Scott')

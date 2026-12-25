@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FolderOpen, FolderPlus, HardDrive, Search as SearchIcon, X } from 'lucide-react'
-import { BigPlay, TrackList } from '../App'
+import { BigPlay, HeadArt, TrackList } from '../App'
 import { canScanLocal, localAddFolder, localRemoveFolder, localScan, type LocalScan } from '../../lib/desktop'
 import { browserTracks, loadBrowserFiles, tracksFromScan } from '../../lib/local'
 import type { Track } from '../../lib/types'
@@ -61,9 +61,7 @@ export function LocalFilesView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--genre">
-          <HardDrive size={64} />
-        </div>
+        <HeadArt icon={HardDrive} />
         <div className="phead__meta">
           <span className="phead__type">On this device</span>
           <h1 className="phead__title">Local files</h1>

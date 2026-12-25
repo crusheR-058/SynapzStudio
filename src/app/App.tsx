@@ -93,6 +93,8 @@ import {
 } from '../lib/audius'
 import { searchYT } from '../lib/youtube'
 import { BOLLYWOOD_TRACKS, bollywoodByCategory } from '../lib/bollywood'
+import { picksFor, type SongFrame } from '../lib/picks'
+import { buildRecap, periodStart } from '../lib/recap'
 import { HOLLYWOOD_TRACKS, HOLLYWOOD_ARTISTS, hollywoodByArtist } from '../lib/hollywood'
 import {
   isDesktop,
@@ -106,7 +108,7 @@ import VibeBackground from './VibeBackground'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PODCAST_TRACKS, podcastsByCategory } from '../lib/podcasts'
 import { importLibrary } from '../lib/backup'
-import { stationByName } from '../lib/stations'
+import { stationSongs } from '../lib/moods'
 import { RADIO_STATIONS } from '../lib/radio'
 import { cloudAddToPlaylist, cloudFetchHistory, cloudFetchPublicPlaylist } from '../lib/cloud'
 import { watchPlayerRect } from '../lib/taskbar'
@@ -127,7 +129,8 @@ import {
   downloadUrl,
 } from '../lib/invite'
 import { RecapView } from './features/Recap'
-import { MadeForYou, MixView } from './features/Mixes'
+import { MadeForYou, MixArt, MixView, useMixes } from './features/Mixes'
+import { usePlayEvents } from './features/usePlayEvents'
 import { ActivityBeacon, FriendsView, friendRefFromUrl } from './features/Friends'
 import { LocalFilesView } from './features/LocalFiles'
 import { ReactionOverlay, RoomPanel, RoomPanelButton } from './features/Room'
@@ -235,9 +238,6 @@ function applyAccent(key: string) {
     /* noop */
   }
 }
-
-// Home opens on this before anything has been played: "Chaleya", from Jawan.
-const OPENING = BOLLYWOOD_TRACKS.find((t) => t.id === 'VAdGW7QDJiU') ?? BOLLYWOOD_TRACKS[0]
 
 // The lane also holds hobby uploads that borrow film stars' names and faces.
 const NEW_IN_BOLLYWOOD = bollywoodByCategory('New Hits')
@@ -370,6 +370,8 @@ const MOODS: Station[] = [
   { name: 'Meditation', q: 'meditation calm music' },
   { name: 'Devotional', q: 'devotional bhajan song' },
 ]
+// The ones on Home: those with enough songs built in to open at once.
+const HOME_MOODS = MOODS.filter((m) => stationSongs(m.name).length > 5)
 
 /* ------------------------------------------------------------ navigation */
 
@@ -491,7 +493,7 @@ function NavProvider({ children }: { children: ReactNode }) {
 interface UIValue {
   fullscreen: boolean
   setFullscreen: (v: boolean) => void
-  /** The Lyrics / Up next panel. Wide windows always show it beside the page. */
+  /** The Lyrics / Up next panel, opened on top of the page or the full-screen player. */
   panelOpen: boolean
   setPanelOpen: (v: boolean) => void
   panelTab: 'lyrics' | 'queue'
@@ -626,20 +628,20 @@ export function Cover({
   )
 }
 
-/**
- * The song the app is dressed in: the one playing, else the last one played,
- * else the one Home opens on. `scene` is which frame of it to show.
- */
-function useShownSong(): { track: Track; scene: number } {
-  const { currentTrack, recent, progress, duration, live } = usePlayer()
-  const track = currentTrack ?? recent[0] ?? OPENING
-  const playing = currentTrack && !live
-  return { track, scene: playing ? sceneAt(progress, duration || track.duration) : 3 }
+/** The song the app is dressed in: the one playing, else today's pick. Never an old one. */
+function useShownSong(): SongFrame {
+  const { currentTrack: track, progress, duration, live } = usePlayer()
+  if (!track) return picksFor().pick
+  return { track, scene: live ? 3 : sceneAt(progress, duration || track.duration) }
 }
 
-/** The shown song's picture, large. It fades from one frame to the next as the song goes on. */
-function SongStill({ small }: { small?: boolean }) {
-  const { track, scene } = useShownSong()
+/**
+ * The picture of the shown song, or of another one, large. It fades from one frame to
+ * the next as the song goes on.
+ */
+function SongStill({ of, small }: { of?: SongFrame; small?: boolean }) {
+  const shown = useShownSong()
+  const { track, scene } = of ?? shown
   const look = useLook(track.artwork)
   const id = `${track.id} ${scene}`
   const frame = look ? look.frames[scene - 1] : scene
@@ -693,6 +695,19 @@ function SongStill({ small }: { small?: boolean }) {
         />
       )}
       {src && !film && !small && loaded && <img className="still__art" src={src} alt="" />}
+    </div>
+  )
+}
+
+/** The picture on top of a page: a frame of its first song, or an icon where there is none. */
+export function HeadArt({
+  track,
+  scene = 2,
+  icon: Icon,
+}: Partial<SongFrame> & { icon: typeof Home }) {
+  return (
+    <div className="phead__cover phead__cover--art">
+      {track?.artwork ? <SongStill of={{ track, scene }} /> : <Icon size={56} />}
     </div>
   )
 }
@@ -756,7 +771,16 @@ function ErrorState({ message, onRetry }: { message: string; onRetry?: () => voi
 
 /* --------------------------------------------------------------- big play */
 
-export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number }) {
+export function BigPlay({
+  tracks,
+  size = 52,
+  name,
+}: {
+  tracks: Track[]
+  size?: number
+  /** Where it says it is playing from, when that isn't the page it is on. */
+  name?: string
+}) {
   const { playContext, currentTrack, isPlaying, togglePlay, queue, index, progress, duration } =
     usePlayer()
   // Pressing the page's big button means "play this list", even on a page
@@ -779,8 +803,10 @@ export function BigPlay({ tracks, size = 52 }: { tracks: Track[]; size?: number 
       className="bigplay"
       style={{ width: size, height: size }}
       disabled={!tracks.length}
-      onClick={() => (isThis && !ended ? togglePlay() : playContext(tracks, undefined, label))}
-      aria-label={active ? 'Pause' : 'Play'}
+      onClick={() =>
+        isThis && !ended ? togglePlay() : playContext(tracks, undefined, name ?? label)
+      }
+      aria-label={`${active ? 'Pause' : 'Play'} ${name ?? ''}`.trim()}
     >
       {active ? (
         <Pause size={size * 0.42} fill="currentColor" />
@@ -1101,7 +1127,6 @@ const TrackRow = memo(function TrackRow({
           </div>
         </div>
       </div>
-      {/* The built-in catalogues don't know their play counts and say 0. */}
       <div className="trow__plays">{!!track.playCount && `${fmtCount(track.playCount)} plays`}</div>
       <div className="trow__actions">
         {canStartRadio(track) && (
@@ -1183,7 +1208,8 @@ export function TrackList({
   }, [shown, tracks.length])
 
   return (
-    <div className="tlist">
+    // The built-in catalogues don't know their play counts: no column for those.
+    <div className={`tlist ${tracks.some((t) => t.playCount) ? '' : 'tlist--noplays'}`}>
       <div className="tlist__head">
         <div className="trow__index">#</div>
         <div className="trow__main">Title</div>
@@ -1232,50 +1258,140 @@ function HomeChips() {
   )
 }
 
-function HomeHero() {
-  const { track } = useShownSong()
-  const { currentTrack, isPlaying, isBuffering, togglePlay, playRadio, toggleLike, isLiked } =
-    usePlayer()
+/** Plays a song and more like it, or pauses it. */
+function SongPlay({ track, wide }: { track: Track; wide?: boolean }) {
+  const { currentTrack, isPlaying, isBuffering, togglePlay, playRadio } = usePlayer()
   const current = currentTrack?.id === track.id
-  const liked = isLiked(track.id)
-  const { title, by } = songName(track)
+  const playing = current && isPlaying
+  const label = playing ? 'Pause' : 'Play'
   return (
-    <section className="hmhero">
-      <h1
-        // Film titles run from "Pal" to a whole sentence.
-        className={`hmhero__title ${title.length > 38 ? 'is-long' : title.length > 18 ? 'is-mid' : ''}`}
-        title={track.title}
-      >
-        {title}
-      </h1>
-      <p className="hmhero__by">{by}</p>
-      <div className="hmhero__actions">
-        <button className="hmhero__play" onClick={() => (current ? togglePlay() : playRadio(track))}>
-          {current && isBuffering ? (
-            <span className="spinner spinner--sm" />
-          ) : current && isPlaying ? (
-            <Pause size={20} fill="currentColor" />
-          ) : (
-            <Play size={20} fill="currentColor" />
-          )}
-          {current && isPlaying ? 'Pause' : 'Play'}
-        </button>
-        <button
-          className={`hmhero__btn ${liked ? 'on' : ''}`}
-          onClick={() => toggleLike(track)}
-          aria-label={liked ? 'Unlike' : 'Like'}
-        >
-          <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
-        </button>
-        <AddToPlaylistButton track={track} className="hmhero__btn" iconSize={20} />
+    <button
+      className={`htile__play ${wide ? 'htile__play--wide' : ''}`}
+      onClick={() => (current ? togglePlay() : playRadio(track))}
+      aria-label={`${label} ${songName(track).title}`}
+    >
+      {current && isBuffering ? (
+        <span className="spinner spinner--sm" />
+      ) : playing ? (
+        <Pause size={20} fill="currentColor" />
+      ) : (
+        <Play size={20} fill="currentColor" />
+      )}
+      {wide && label}
+    </button>
+  )
+}
+
+/** One of Home's tiles. A click on it opens a page; `play` is a button of its own. */
+function HomeTile({
+  area,
+  name,
+  note,
+  view,
+  play,
+  children,
+}: {
+  area: string
+  name: string
+  note?: string
+  view: View
+  play?: ReactNode
+  children: ReactNode
+}) {
+  const { navigate } = useNav()
+  return (
+    <div className={`htile htile--${area}`}>
+      {children}
+      <button className="htile__open" onClick={() => navigate(view)}>
+        <b>{name}</b>
+        <span>{note}</span>
+      </button>
+      {play}
+    </div>
+  )
+}
+
+function TodaysPick({ song }: { song: SongFrame }) {
+  const { title, by } = songName(song.track)
+  return (
+    <section className="htile htile--pick">
+      <SongStill of={song} />
+      <div className="htile__text">
+        <span>Today’s pick</span>
+        {/* Film titles run from "Pal" to a whole sentence. */}
+        <h2 className={title.length > 18 ? 'is-long' : ''} title={song.track.title}>
+          {title}
+        </h2>
+        <p>{by}</p>
+        <div className="htile__actions">
+          <SongPlay track={song.track} wide />
+          <LikeButton track={song.track} />
+          <AddToPlaylistButton track={song.track} className="pbtn" iconSize={20} />
+        </div>
       </div>
     </section>
   )
 }
 
+/** Its picture is the listener's own: the hours of the day they play music at. */
+function RecapTile() {
+  const { events, loading } = usePlayEvents()
+  const { byHour, uniqueTracks, minutes } = useMemo(
+    () => buildRecap(events, periodStart('month')),
+    [events],
+  )
+  const most = Math.max(1, ...byHour)
+  const songs = `${uniqueTracks} song${uniqueTracks === 1 ? '' : 's'}`
+  const time = minutes < 60 ? `${minutes} min` : fmtDuration(minutes * 60)
+  return (
+    <HomeTile
+      area="recap"
+      name="Your Recap"
+      note={
+        loading || !uniqueTracks
+          ? 'Your month in music'
+          : `${songs}, about ${time} this month`
+      }
+      view={{ type: 'recap' }}
+    >
+      <div className="htile__hours" aria-hidden>
+        {byHour.map((n, h) => (
+          <i key={h} style={{ height: `${(n / most) * 100}%` }} />
+        ))}
+      </div>
+    </HomeTile>
+  )
+}
+
+function MoodTile() {
+  const { navigate } = useNav()
+  return (
+    <section className="htile htile--moods">
+      <h2>Pick a mood</h2>
+      <div>
+        {HOME_MOODS.map((m) => (
+          <button key={m.name} onClick={() => navigate({ type: 'station', ...m })}>
+            {m.name}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** What a tile says of the song in its picture. */
+const songLine = (track: Track) => {
+  const { title, by } = songName(track)
+  return `${title} · ${by}`
+}
+
+// The layout never changes. What was played last comes far down the page, not on top.
 function HomeView() {
   const { navigate, browse, setQuery } = useNav()
   const { recent, getStats } = usePlayer()
+  const { mixes } = useMixes()
+  const discover = mixes.find((m) => m.id === 'discover')
+  const { pick, bollywood, hollywood } = picksFor()
   const [stats] = useState(() => getStats())
   const [playlists, setPlaylists] = useState<Playlist[]>([])
 
@@ -1292,13 +1408,47 @@ function HomeView() {
 
   return (
     <div className="view home">
-      <div className="home__still">
-        <SongStill />
-      </div>
       <HomeChips />
-      <HomeHero />
+      <div className="hometiles">
+        <TodaysPick song={pick} />
+        <HomeTile
+          area="bolly"
+          name="Bollywood"
+          note={songLine(bollywood.track)}
+          view={{ type: 'hindi' }}
+          play={<SongPlay track={bollywood.track} />}
+        >
+          <SongStill of={bollywood} />
+        </HomeTile>
+        <HomeTile
+          area="holly"
+          name="Hollywood"
+          note={songLine(hollywood.track)}
+          view={{ type: 'hollywood' }}
+          play={<SongPlay track={hollywood.track} />}
+        >
+          <SongStill of={hollywood} />
+        </HomeTile>
+        <RecapTile />
+        <HomeTile
+          area="mix"
+          name="Discovery Mix"
+          note={discover?.blurb}
+          view={{ type: 'mix', id: 'discover' }}
+          play={discover && <BigPlay tracks={discover.tracks} size={44} name={discover.name} />}
+        >
+          {discover && <MixArt mix={discover} />}
+        </HomeTile>
+        <MoodTile />
+      </div>
 
-      <MadeForYou />
+      <Section title="New in Bollywood" onShowAll={() => navigate({ type: 'hindi' })}>
+        {NEW_IN_BOLLYWOOD.map((t) => (
+          <TrackCard key={t.id} track={t} context={NEW_IN_BOLLYWOOD} />
+        ))}
+      </Section>
+
+      <MadeForYou mixes={mixes.filter((m) => m !== discover)} />
 
       {recent.length > 0 && (
         <Section title="Played recently">
@@ -1307,12 +1457,6 @@ function HomeView() {
           ))}
         </Section>
       )}
-
-      <Section title="New in Bollywood" onShowAll={() => navigate({ type: 'hindi' })}>
-        {NEW_IN_BOLLYWOOD.map((t) => (
-          <TrackCard key={t.id} track={t} context={NEW_IN_BOLLYWOOD} />
-        ))}
-      </Section>
 
       {stats.topArtists.length > 0 && (
         <div className="section">
@@ -1330,7 +1474,7 @@ function HomeView() {
                 }}
               >
                 <span className="artist-chip__name">{a.artist}</span>
-                <span className="artist-chip__count">{a.count} plays</span>
+                <span className="artist-chip__count">{a.count} play{a.count === 1 ? '' : 's'}</span>
               </button>
             ))}
           </div>
@@ -1370,9 +1514,7 @@ function GenreView({ genre, name }: { genre: string; name: string }) {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--genre">
-          <Radio size={56} />
-        </div>
+        <HeadArt track={tracks[0]} icon={Radio} />
         <div className="phead__meta">
           <span className="phead__type">Station · This week</span>
           <h1 className="phead__title">{name}</h1>
@@ -1909,9 +2051,7 @@ function HindiView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--hindi">
-          <Clapperboard size={56} />
-        </div>
+        <HeadArt {...picksFor().bollywood} icon={Clapperboard} />
         <div className="phead__meta">
           <span className="phead__type">Made for India</span>
           <h1 className="phead__title">Bollywood &amp; Hindi</h1>
@@ -2005,9 +2145,7 @@ function HollywoodView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--hollywood">
-          <Film size={56} />
-        </div>
+        <HeadArt {...picksFor().hollywood} icon={Film} />
         <div className="phead__meta">
           <span className="phead__type">English · Global</span>
           <h1 className="phead__title">Hollywood &amp; English</h1>
@@ -2094,9 +2232,7 @@ function ArtistsView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--hindi">
-          <Mic2 size={56} />
-        </div>
+        <HeadArt icon={Mic2} />
         <div className="phead__meta">
           <span className="phead__type">Indian · All languages</span>
           <h1 className="phead__title">Artists</h1>
@@ -2250,9 +2386,7 @@ function PodcastsView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--podcast">
-          <Podcast size={56} />
-        </div>
+        <HeadArt track={tracks[0]} icon={Podcast} />
         <div className="phead__meta">
           <span className="phead__type">Talk &amp; audio</span>
           <h1 className="phead__title">Indian Podcasts</h1>
@@ -2303,9 +2437,7 @@ function RadioView() {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--genre">
-          <Radio size={56} />
-        </div>
+        <HeadArt icon={Radio} />
         <div className="phead__meta">
           <span className="phead__type">Live radio</span>
           <h1 className="phead__title">Radio</h1>
@@ -2356,7 +2488,7 @@ function StationView({ q, name }: { q: string; name: string }) {
     setErr(null)
     // Baked, ZERO-QUOTA catalog first. Sparse stations (long-mix genres like
     // Lo-Fi / Sleep / Focus) fall through to a live search like before.
-    const baked = stationByName(name)
+    const baked = stationSongs(name)
     if (baked.length >= 8) {
       setTracks(baked)
       setLoading(false)
@@ -2406,9 +2538,7 @@ function StationView({ q, name }: { q: string; name: string }) {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--genre">
-          <Disc3 size={56} />
-        </div>
+        <HeadArt track={tracks[0]} icon={Disc3} />
         <div className="phead__meta">
           <span className="phead__type">
             Station <span className="src-pill"><Youtube size={13} /> Full catalog</span>
@@ -2474,8 +2604,8 @@ function PlaylistView({ id }: { id: string }) {
           <h1 className="phead__title">{playlist?.name}</h1>
           {playlist?.description && <p className="phead__desc">{playlist.description}</p>}
           <p className="phead__sub">
-            <strong>{playlist?.owner}</strong> · {tracks.length} songs ·{' '}
-            {Math.round(totalSec / 60)} min
+            <strong>{playlist?.owner}</strong> · {tracks.length} song
+            {tracks.length === 1 ? '' : 's'} · {Math.round(totalSec / 60)} min
           </p>
           <div className="phead__actions">
             <BigPlay tracks={tracks} />
@@ -2605,9 +2735,7 @@ function MyPlaylistView({ id }: { id: string }) {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--mine">
-          <ListMusic size={64} />
-        </div>
+        <HeadArt track={pl.tracks[0]} icon={ListMusic} />
         <div className="phead__meta">
           <span className="phead__type">Playlist</span>
           {editing ? (
@@ -2820,9 +2948,7 @@ function SharedPlaylistView({ id }: { id: string }) {
   return (
     <div className="view">
       <header className="phead">
-        <div className="phead__cover phead__cover--mine">
-          {collab ? <Users size={56} /> : <ListMusic size={64} />}
-        </div>
+        <HeadArt track={tracks[0]} icon={collab ? Users : ListMusic} />
         <div className="phead__meta">
           <span className="phead__type">{collab ? 'Collaborative playlist' : 'Shared playlist'}</span>
           <h1 className="phead__title">{playlist.name}</h1>
@@ -2913,14 +3039,12 @@ function LibraryView() {
         </Section>
       )}
       <header className="phead">
-        <div className="phead__cover phead__cover--liked">
-          <Heart size={64} fill="currentColor" />
-        </div>
+        <HeadArt track={liked[0]} icon={Heart} />
         <div className="phead__meta">
           <span className="phead__type">Playlist</span>
           <h1 className="phead__title">Liked Songs</h1>
           <p className="phead__sub">
-            <strong>You</strong> · {liked.length} songs
+            <strong>You</strong> · {liked.length} song{liked.length === 1 ? '' : 's'}
           </p>
           <div className="phead__actions">
             <BigPlay tracks={liked} />
@@ -3475,7 +3599,7 @@ function AccountView() {
                     <div className="trow__artist">{songName(x.track).by}</div>
                   </div>
                 </div>
-                <div className="trow__plays">{x.count} plays</div>
+                <div className="trow__plays">{x.count} play{x.count === 1 ? '' : 's'}</div>
                 <div className="trow__like"></div>
                 <div className="trow__time">{fmtTime(x.track.duration)}</div>
               </div>
@@ -3493,7 +3617,7 @@ function AccountView() {
             {stats.topArtists.map((a) => (
               <button className="artist-chip" key={a.artist} onClick={() => goArtist(a.artist)}>
                 <span className="artist-chip__name">{a.artist}</span>
-                <span className="artist-chip__count">{a.count} plays</span>
+                <span className="artist-chip__count">{a.count} play{a.count === 1 ? '' : 's'}</span>
               </button>
             ))}
           </div>
@@ -3706,6 +3830,16 @@ function Sidebar() {
         </a>
       )}
 
+      {!user && (
+        <button
+          className={`sb-getapp ${section === 'account' ? 'on' : ''}`}
+          onClick={() => navigate({ type: 'account' }, 'account')}
+        >
+          <SlidersHorizontal size={16} />
+          <span>Settings &amp; stats</span>
+        </button>
+      )}
+
       {user ? (
         <div className={`profile ${section === 'account' ? 'active' : ''}`}>
           <button
@@ -3737,12 +3871,6 @@ function Sidebar() {
         </div>
       ) : (
         <div className="authcta">
-          <button
-            className={`authcta__settings ${section === 'account' ? 'on' : ''}`}
-            onClick={() => navigate({ type: 'account' }, 'account')}
-          >
-            <SlidersHorizontal size={16} /> Settings &amp; stats
-          </button>
           <button className="authcta__signup" onClick={() => openAuth('signup')}>
             <UserPlus size={16} /> Sign up
           </button>
@@ -4016,16 +4144,14 @@ function QueueList() {
 }
 
 /**
- * Lyrics and Up next. Wide windows keep it beside the page; elsewhere, and in
- * the full-screen player, a button opens it on top (`onClose`).
+ * Lyrics and Up next. During a song, wide windows have it beside the page, but not on
+ * Home (Shell); otherwise a button opens it on top (`onClose`).
  */
 function SidePanel({ onClose }: { onClose?: () => void }) {
   const { panelTab, setPanelTab, setFullscreen } = useUI()
-  const { view } = useNav()
   return (
     <aside className="panel" aria-label="Lyrics and up next">
-      {/* Home already has the picture across the top. */}
-      {!onClose && view.type !== 'home' && (
+      {!onClose && (
         <button
           className="panel__still"
           onClick={() => setFullscreen(true)}
@@ -4218,7 +4344,9 @@ function Transport({ big }: { big?: boolean }) {
     cycleRepeat,
     queue,
     userQueue,
+    playRadio,
   } = usePlayer()
+  const nothing = !currentTrack && !userQueue.length && !queue.length
   const size = big ? 24 : 20
   return (
     <div className={`transport ${big ? 'transport--big' : ''}`}>
@@ -4235,8 +4363,7 @@ function Transport({ big }: { big?: boolean }) {
       </button>
       <button
         className="pplay"
-        onClick={togglePlay}
-        disabled={!currentTrack && !userQueue.length && !queue.length}
+        onClick={() => (nothing ? playRadio(picksFor().pick.track) : togglePlay())}
         aria-label={isPlaying ? 'Pause' : 'Play'}
       >
         {isBuffering ? (
@@ -4467,7 +4594,7 @@ function NowPlayingScreen({
 }
 
 function Player() {
-  const { currentTrack, progress, duration, live } = usePlayer()
+  const { currentTrack, userQueue, progress, duration, live } = usePlayer()
   const { setFullscreen, panelOpen, setPanelOpen } = useUI()
 
   // Desktop app: this bar *is* the taskbar hover preview — the shell crops the
@@ -4510,15 +4637,16 @@ function Player() {
             </span>
           )}
           <ListenAlongButton />
-          {/* Only where the panel isn't always there. */}
+          {/* Not where the panel is beside the page already. */}
           <button
-            className={`pbtn player__panelbtn ${panelOpen ? 'on' : ''}`}
+            className={`listenbtn player__panelbtn ${panelOpen ? 'on' : ''}`}
             onClick={() => setPanelOpen(!panelOpen)}
+            disabled={!currentTrack && !userQueue.length}
             aria-label="Lyrics and up next"
             aria-expanded={panelOpen}
             title="Lyrics and up next"
           >
-            <ListMusic size={20} />
+            <ListMusic size={20} /> <span>Lyrics</span>
           </button>
           <ExtrasButton />
           <VolumeControl />
@@ -4584,8 +4712,15 @@ function discoveryLabel(view: View): string {
   }
 }
 
+function greeting(name = ''): string {
+  const h = new Date().getHours()
+  const time = h < 5 || h >= 17 ? 'evening' : h < 12 ? 'morning' : 'afternoon'
+  return [`Good ${time}`, name.trim().split(/\s+/)[0]].filter(Boolean).join(', ')
+}
+
 function CenterColumn() {
   const { view, back, forward, canBack, canForward } = useNav()
+  const { user } = useAuth()
   const { playlists } = usePlaylists()
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -4663,16 +4798,15 @@ function CenterColumn() {
 
   return (
     <section className={`center ${view.type === 'home' ? 'center--home' : ''}`}>
-      {(view.type !== 'home' || canBack || canForward) && (
-        <div className="center__bar">
-          <button className="histbtn" disabled={!canBack} onClick={back} aria-label="Back">
-            <ChevronLeft size={20} />
-          </button>
-          <button className="histbtn" disabled={!canForward} onClick={forward} aria-label="Forward">
-            <ChevronRight size={20} />
-          </button>
-        </div>
-      )}
+      <div className="center__bar">
+        <button className="histbtn" disabled={!canBack} onClick={back} aria-label="Back">
+          <ChevronLeft size={20} />
+        </button>
+        <button className="histbtn" disabled={!canForward} onClick={forward} aria-label="Forward">
+          <ChevronRight size={20} />
+        </button>
+        {view.type === 'home' && <h1>{greeting(user?.name)}</h1>}
+      </div>
       <div className="center__scroll" ref={scrollRef}>
         <PlayModeContext.Provider value={playMode}>
           <ErrorBoundary resetKey={view}>{body}</ErrorBoundary>
@@ -5100,9 +5234,11 @@ function UpdateNotice() {
 /* ------------------------------------------------------------------ shell */
 
 function Shell() {
-  const { error } = usePlayer()
+  const { currentTrack, error } = usePlayer()
   const { error: listenError, clearError } = useListen()
   const { fullscreen, panelOpen, setPanelOpen } = useUI()
+  const { view } = useNav()
+  const hasPanel = !!currentTrack && view.type !== 'home'
 
   // Unlike the player's errors, this one stays set until it is cleared.
   useEffect(() => {
@@ -5116,10 +5252,10 @@ function Shell() {
       <SongLight />
       <VibeBackground />
       <div className="window">
-        <div className="app-grid">
+        <div className={`app-grid ${hasPanel ? 'has-panel' : ''}`}>
           <CenterColumn />
           <Sidebar />
-          <SidePanel />
+          {hasPanel && <SidePanel />}
           <Player />
         </div>
         <MobileMiniPlayer />

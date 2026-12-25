@@ -22,12 +22,27 @@ const LABEL =
   /vevo$|^(?:(?:sony|universal|warner|zee) ?music|t-?series|saregama|yrf|tips|venus|shemaroo|speed records|geet mp3|desi)\b|\b(?:music|records|studios?|films|entertainments?|cassettes|official|channel|tv|series|classics|company|co\.?|lyrics|creations?|bollywood|productions?|media|digital|audio|vevo|songs|gaane|bhakti|regional|telugu|tamil|hindi|punjabi|south|topic)$/i
 
 /** "LYRICAL:", "Full Video:" and the like in front of the name. */
-const LEAD = /^(?:exclusive|lyrical|lyrics?|official|full|video|audio|song|hd|4k|\s)+\s*[:\-–—]\s*/i
+const LEAD = /^(?:exclusive|lyrical|lyrics?|official|full|video|audio|song|hd|4k|आधिकारिक|विशेष|फिल्म|\s)+\s*[:\-–—]\s*/i
+
+/**
+ * "Full Song" in the middle of a title, with the film after it: "Badtameez Dil Full Song HD
+ * Yeh Jawaani Hai Deewani". Also as YouTube puts it into Hindi, where one such word alone
+ * can be a name's. A bracket right after it is still the song's: "Full Song (Tamil)".
+ */
+const HINDI =
+  '(?:(?:पूरा|पूर्ण|फुल|फूल|एचडी|ऑडियो|वीडियो|शीर्षक|गाना|गाने|गीत|सांग)(?![\\p{L}\\p{M}])\\s*)'
+const FULL_SONG = new RegExp(
+  '(?:\\b(?:full|[48]k(?:/[48]k)?)(?:\\s+(?:full|hd|4k|video|audio|song))+\\b(?:\\s+by\\b)?|' +
+    `(?:^|[\\s"']+)(?:${HINDI}*(?:गीत|बोल) के साथ(?: गाना)?|${HINDI}{2,}|(?:एचडी|ऑडियो|वीडियो|ऑफिशियल)$))` +
+    '(\\s*\\()?',
+  'giu',
+)
 
 const tidy = (s: string) =>
   s
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\u2060]/gu, ' ')
     .replace(/\s#\p{L}\S*/gu, ' ')
+    .replace(/\b[48]k(?:\/[48]k)?(?: upgrade)?\b/gi, ' ') // how sharp the upload is
     .replace(/\s+/g, ' ')
     .replace(/^[\s,:;.~–—-]+|[\s,:;~–—-]+$/g, '')
 
@@ -46,11 +61,12 @@ export function songName(track: Pick<Track, 'source' | 'title' | 'artist'>): Son
     .replace(/\s*[([{]([^)\]}]*)[)\]}](?=(.{0,6}))/g, (_, inside: string, next: string) => {
       const from = inside.match(/^\s*from\s+["“'‘]?(.+?)["”'’]?\s*$/i)
       if (from) film = from[1]
-      const kept = from ? '' : tidy(withoutNoise(inside))
+      const kept = from ? '' : tidy(withoutNoise(inside.replace(FULL_SONG, ' ')))
       if (kept && !TAG.test(kept) && !/^(?:official|full|lyric|hd|4k|song$)/i.test(kept)) return ` (${kept}) `
       return /^\s*(?:ft|feat)\b/i.test(next) ? ' ' : ' | '
     })
-    .split(/[|•｜]+/)
+    .replace(FULL_SONG, (_, bracket?: string) => bracket ?? ' | ')
+    .split(/[|•｜।]+/)
     .map((p) => tidy(withoutNoise(tidy(p).replace(LEAD, ''))).replace(/\s+(?:movie|film)$/i, ''))
     .filter(Boolean)
 
@@ -80,7 +96,10 @@ export function songName(track: Pick<Track, 'source' | 'title' | 'artist'>): Son
   // A list of names is the cast, which only helps when nobody else is named.
   film ||= others.find((p) => !p.includes(',')) ?? (singer ? '' : (others[0] ?? ''))
   return {
-    title: title.replace(/^["“'‘](.+)["”'’]$/, '$1'),
+    title: title
+      .replace(/^["“'‘](.+)["”'’]$/, '$1')
+      // Half a pair: the other half went with the Hindi words.
+      .replace(/^["'](?=[\u0900-\u097f][^"']*$)/, ''),
     by: [film, singer].filter(Boolean).join(' · ') || artist,
   }
 }

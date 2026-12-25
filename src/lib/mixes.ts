@@ -60,8 +60,11 @@ function unique(tracks: Track[]): Track[] {
   return tracks.filter((t) => t?.id && !seen.has(t.id) && seen.add(t.id))
 }
 
+// The picture of a lyric or audio upload is a page of text: those come last.
+const isText = (t: Track) => /lyric|audio|visuali[sz]er/i.test(t.title)
 const artOf = (tracks: Track[]) =>
   unique(tracks)
+    .sort((a, b) => Number(isText(a)) - Number(isText(b)))
     .map((t) => t.artwork)
     .filter(Boolean)
     .slice(0, 4)

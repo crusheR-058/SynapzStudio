@@ -227,6 +227,8 @@ Base64-encode a cert with `base64 -w0 cert.pfx` (Linux) or
 ## Features
 
 **Listening**
+- **Home** — always the same tiles, with new songs in them every day: a pick of the day,
+  Bollywood, Hollywood, your recap, a discovery mix and moods to choose from.
 - **Real streaming** — Audius tracks through `<audio>`, YouTube through the
   IFrame player; Bollywood, Hollywood, podcasts, radio and language stations.
 - **Player** — queue, shuffle, repeat, seek, crossfade, playback speed, sleep

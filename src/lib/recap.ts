@@ -53,7 +53,7 @@ export interface Recap {
   persona: { title: string; blurb: string }
 }
 
-const dayNum = (ms: number) => {
+export const dayNum = (ms: number) => {
   const d = new Date(ms)
   // The local calendar date, counted as if in UTC: local midnights aren't
   // always 24 hours apart, UTC ones are.

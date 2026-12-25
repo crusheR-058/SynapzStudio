@@ -219,7 +219,7 @@ export function RecapView() {
                       <span className="rank__meta">
                         <b title={a.artist}>{a.artist}</b>
                       </span>
-                      <span className="rank__count">{a.count} plays</span>
+                      <span className="rank__count">{a.count} play{a.count === 1 ? '' : 's'}</span>
                     </button>
                   </li>
                 ))}

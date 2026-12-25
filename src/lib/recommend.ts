@@ -8,7 +8,7 @@
 //      bundled yt-dlp helper, which the hosted site doesn't have). This is the
 //      closest thing to a real "radio" and, when present, leads the list.
 //   2. The built-in catalogs, which are tagged by artist, mood and era: songs
-//      sharing the seed's tags, or by the same artist.
+//      picked for the same mood, sharing the seed's tags, or by the same artist.
 //   3. One YouTube search, only when the first two came up short.
 //
 // Results are YouTube tracks only. Audius is used for browsing (Home, genres,
@@ -20,6 +20,7 @@ import type { Track } from './types'
 import { BOLLYWOOD_TRACKS } from './bollywood'
 import { HOLLYWOOD_TRACKS } from './hollywood'
 import { STATION_TRACKS } from './stations'
+import { moodsOf } from './moods'
 import { PODCAST_TRACKS } from './podcasts'
 import { RADIO_STATIONS } from './radio'
 import { fetchYtMix, searchYT } from './youtube'
@@ -36,7 +37,6 @@ const MAX_SONG_SEC = 10 * 60
 const LONGFORM_SEC = 20 * 60
 
 const MUSIC: Tagged[] = [...BOLLYWOOD_TRACKS, ...HOLLYWOOD_TRACKS, ...STATION_TRACKS]
-const musicById = new Map(MUSIC.map((t) => [t.id, t]))
 const podcastById = new Map(PODCAST_TRACKS.map((t) => [t.id, t]))
 const liveIds = new Set(RADIO_STATIONS.map((t) => t.id))
 
@@ -96,17 +96,22 @@ function tasteArtists(): Set<string> {
 
 /** Catalog songs related to the seed, most related first. */
 function fromCatalog(seed: Track, artistGuess: string): Track[] {
-  const tagged = musicById.get(seed.id)
+  // Songs of its own catalogue come first. The stations were harvested by name, so their
+  // "Sad" is any upload with that word in its title.
+  const own = [BOLLYWOOD_TRACKS, HOLLYWOOD_TRACKS].find((c) => c.some((t) => t.id === seed.id))
+  const tagged = (own ?? MUSIC).find((t) => t.id === seed.id)
   const taste = tasteArtists()
   const scored: { t: Tagged; score: number }[] = []
 
   if (tagged?.cats.length) {
-    const mine = new Set(tagged.cats)
+    const moods = moodsOf(seed.id)
     for (const t of MUSIC) {
       if (t.id === seed.id) continue
-      let shared = 0
-      for (const c of t.cats) if (mine.has(c)) shared++
-      if (shared) scored.push({ t, score: shared * 2 + (taste.has(norm(t.artist)) ? 1 : 0) })
+      const tags = t.cats.filter((c) => tagged.cats.includes(c)).length
+      const same = moodsOf(t.id).filter((m) => moods.includes(m)).length
+      if (!tags && !same) continue
+      const first = own?.includes(t) ? 100 : 0
+      scored.push({ t, score: first + tags * 2 + same * 3 + (taste.has(norm(t.artist)) ? 1 : 0) })
     }
   } else {
     // Not a catalog song: fall back to the artist's name, matched loosely
