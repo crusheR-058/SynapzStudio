@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { makePicks } from '../core/picks'
+import { BOLLYWOOD_TRACKS } from '../src/lib/bollywood'
+import { HOLLYWOOD_TRACKS } from '../src/lib/hollywood'
 import { picksFor } from '../src/lib/picks'
 
 const DAY = 86_400_000
@@ -22,4 +25,19 @@ test('every song on the lists gets its day, and is still in the catalogue', () =
   assert.equal(count((p) => p.bollywood.track.id), 23)
   assert.equal(count((p) => p.hollywood.track.id), 29)
   assert.equal(count((p) => p.pick.track.id), 23 + 29)
+})
+
+test('on the phone a song of Home is followed by the others in its language, once each', () => {
+  const home = makePicks({ bollywood: BOLLYWOOD_TRACKS, hollywood: HOLLYWOOD_TRACKS })
+  const today = home.picksFor(start)
+  for (const [song, list, count] of [
+    [today.bollywood, BOLLYWOOD_TRACKS, 23],
+    [today.hollywood, HOLLYWOOD_TRACKS, 29],
+  ] as const) {
+    const queue = home.playFrom(song)
+    assert.equal(queue[0], song.track)
+    assert.equal(new Set(queue).size, count)
+    assert.ok(queue.length === count && queue.every((t) => list.some((l) => l === t)))
+  }
+  assert.equal(home.playFrom(today.pick)[0], today.pick.track)
 })

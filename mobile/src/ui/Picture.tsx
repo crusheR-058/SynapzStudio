@@ -7,7 +7,9 @@ import { memo, useState } from 'react'
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Image } from 'expo-image'
 import { frameUrl, type Look } from '@core/look'
-import { useColor, useShown } from '../lib/songLight'
+import type { SongFrame } from '@core/picks'
+import { useLook } from '../lib/look'
+import { useColor } from '../lib/songLight'
 
 export const Picture = memo(function Picture({
   artwork,
@@ -71,14 +73,21 @@ export const Picture = memo(function Picture({
   )
 })
 
-/** The shown song's picture, large. It fades from one frame to the next as the song goes on. */
-export function Still({ width, height }: { width: number; height: number }) {
-  const { track, scene, look } = useShown()
+/** One frame of a song's video, large. */
+export function Still({
+  of: { track, scene },
+  width,
+  height,
+}: {
+  of: SongFrame
+  width: number
+  height: number
+}) {
+  const look = useLook(track.artwork)
   // Wait for the look: its crop has to be there first, or the picture would jump.
-  if (look === undefined) return <View style={{ width, height }} />
+  if (look === undefined) return null
   return (
     <Picture
-      key={track.id}
       artwork={track.artwork}
       large={track.artworkLarge || track.artwork}
       frame={look ? look.frames[scene - 1] : scene}

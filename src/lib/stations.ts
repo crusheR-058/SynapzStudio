@@ -36,8 +36,3 @@ function build(r: Raw): CatTrack {
 }
 
 export const STATION_TRACKS: CatTrack[] = RAW.map(build)
-
-/** Songs tagged with a given station name (e.g. "Tamil", "Lo-Fi", "Workout"). */
-export function stationByName(name: string): CatTrack[] {
-  return STATION_TRACKS.filter((t) => t.cats.includes(name))
-}

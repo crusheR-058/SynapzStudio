@@ -1,4 +1,4 @@
-// Listening history: what "Recently played" on Home reads from.
+// Listening history: what Home's recap, its Discovery Mix and "Played recently" read from.
 //
 // Local-first like likes, so it works signed out and offline, with the cloud
 // call behind it. A play is recorded once the track has actually been playing
@@ -18,51 +18,57 @@ import {
 } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Track } from '@core/types'
-import { cleanTracks } from '@core/track'
-import { cloudFetchHistory, cloudRecordPlay } from '@core/cloud'
+import { cloudFetchPlayEvents, cloudRecordPlay, type PlayEvent } from '@core/cloud'
 import { useAuth } from './auth'
 import { usePlayer, usePosition } from './player'
+import { readPlays, songsOf } from './plays'
 
 const KEY = 'synapz.history.v1'
 /** Whose plays those are. Not set for a listener who never signed in. */
 const OWNER = 'synapz.history.owner'
-const MAX = 60
+// shortcut: the last 1000 plays. The recap of a month with more of them falls short;
+// raise it if anyone plays that much, but Android can't read back more than 2 MB.
+const MAX = 1000
+/** How many songs "Played recently" goes back. */
+const RECENT = 60
 /** How long a track must play before it counts as listened to. */
 const COMMIT_SEC = 8
 
 interface HistoryApi {
+  /** Every play, newest first. Null until they have been read. */
+  plays: PlayEvent[] | null
+  /** The songs played last, each once. */
   history: Track[]
 }
 
-const Ctx = createContext<HistoryApi>({ history: [] })
+const Ctx = createContext<HistoryApi>({ plays: null, history: [] })
 
 export function useHistory(): HistoryApi {
   return useContext(Ctx)
 }
 
 export function HistoryProvider({ children }: { children: ReactNode }) {
-  const [history, setHistory] = useState<Track[]>([])
+  const [plays, setPlays] = useState<PlayEvent[] | null>(null)
   const { user, signedOut } = useAuth()
   const { track, isPlaying } = usePlayer()
   const positionSec = usePosition()
 
-  const [hydrated, setHydrated] = useState(false)
+  const hydrated = !!plays
   const owner = useRef<string | null>(null)
 
   useEffect(() => {
     void AsyncStorage.multiGet([KEY, OWNER])
       .then(([saved, savedOwner]) => {
         owner.current = savedOwner[1]
-        if (saved[1]) setHistory(cleanTracks(JSON.parse(saved[1])))
+        return readPlays(saved[1])
       })
-      .catch(() => {})
-      .finally(() => setHydrated(true))
+      .catch(() => [])
+      .then(setPlays)
   }, [])
 
   useEffect(() => {
-    if (!hydrated) return
-    void AsyncStorage.setItem(KEY, JSON.stringify(history)).catch(() => {})
-  }, [hydrated, history])
+    if (plays) void AsyncStorage.setItem(KEY, JSON.stringify(plays)).catch(() => {})
+  }, [plays])
 
   // Prefer the cloud's view once signed in — it carries plays from desktop too.
   // What another account played on this phone is dropped first.
@@ -72,19 +78,22 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     if (!userId) {
       if (!signedOut || !owner.current) return
       owner.current = null
-      setHistory([])
+      setPlays([])
       void AsyncStorage.removeItem(OWNER).catch(() => {})
       return
     }
     if (owner.current !== userId) {
-      if (owner.current) setHistory([])
+      if (owner.current) setPlays([])
       owner.current = userId
       void AsyncStorage.setItem(OWNER, userId).catch(() => {})
     }
     let live = true
-    void cloudFetchHistory(MAX)
-      .then((rows) => {
-        if (live && rows?.length) setHistory(rows)
+    const asked = Date.now()
+    void cloudFetchPlayEvents(0, MAX)
+      .then(({ events }) => {
+        // A song played while they were on their way is not among them.
+        if (live && events.length)
+          setPlays((cur) => [...(cur ?? []).filter((p) => p.at >= asked), ...events])
       })
       .catch(() => {})
     return () => {
@@ -104,10 +113,13 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     if (!isPlaying || positionSec < COMMIT_SEC) return
 
     committed.current = true
-    setHistory((cur) => [track, ...cur.filter((t) => t.id !== track.id)].slice(0, MAX))
+    setPlays((cur) => [{ track, at: Date.now() }, ...(cur ?? [])].slice(0, MAX))
     void cloudRecordPlay(track).catch(() => {})
   }, [track, isPlaying, positionSec])
 
-  const value = useMemo<HistoryApi>(() => ({ history }), [history])
+  const value = useMemo<HistoryApi>(
+    () => ({ plays, history: songsOf(plays ?? [], RECENT) }),
+    [plays],
+  )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

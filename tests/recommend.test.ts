@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { recommendFor } from '../src/lib/recommend'
 import { BOLLYWOOD_TRACKS } from '../src/lib/bollywood'
+import { MOODS } from '../core/moods'
 import { stationSongs, moodsOf } from '../src/lib/moods'
 
 Object.assign(globalThis, { window: {}, fetch: async () => Promise.reject(new Error('offline')) })
@@ -22,6 +23,10 @@ test('a radio keeps to the mood and the catalogue of its song', async () => {
   const next = await recommendFor(seed, [])
   assert.deepEqual(next.filter((t) => !BOLLYWOOD_TRACKS.some((b) => b.id === t.id)), [])
   assert.ok(next.slice(0, 10).every((t) => moodsOf(t.id).includes('Sad')))
+})
+
+test('every mood on the phone has songs to open', () => {
+  for (const mood of MOODS) assert.ok(stationSongs(mood).length > 5, mood)
 })
 
 test('every song picked for a mood is still in a catalogue, once', () => {

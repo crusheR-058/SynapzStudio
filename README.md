@@ -285,9 +285,9 @@ src/
     listen.tsx          Listen Along: sync, chat, reactions, requests
     auth.tsx            Supabase sign-in behind the app's auth context
     features/           recap, mixes, friends, local files, room panel, settings
-  lib/                  web-side helpers (recap, mixes, lastfm, local files, pwa…)
+  lib/                  web-side helpers (catalogues, lastfm, local files, pwa…)
   styles/               fonts, theme tokens, component styles
-core/                   platform-neutral logic: Audius, YouTube, lyrics, song colours, cloud, listen, social
+core/                   platform-neutral logic: Audius, YouTube, lyrics, song colours, Home's songs, moods, mixes, recap, cloud, listen, social
 src-tauri/              desktop app shell in Rust: local server, tray, mini player, Discord, updater
 mobile/                 Android app (React Native)
 server/ + api/          local backend and the matching Vercel functions

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRecap, periodStart } from '../src/lib/recap'
+import { buildRecap, monthLine, periodStart } from '../src/lib/recap'
 import { song } from './fakeSupabase'
 
 // One play at noon on each day from `from` to `to`, by the local calendar.
@@ -33,4 +33,12 @@ test('a streak that ended before the period is not its longest', () => {
   const events = [...daily(2026, 3, 1, 20), ...daily(2026, 4, 5, 6)]
   const month = buildRecap(events, periodStart('month', now), now.getTime())
   assert.deepEqual([month.longestStreak, month.currentStreak], [2, 0])
+})
+
+test('the tile on Home says the month in one line', () => {
+  const line = (ids: string, duration: number) =>
+    monthLine(buildRecap([...ids].map((id) => ({ track: { ...song(id), duration }, at: 1 }))))
+  assert.equal(line('', 0), 'Your month in music')
+  assert.equal(line('aaa', 240), '1 song, about 12 min this month')
+  assert.equal(line('abcdefgabcdefgab', 240), '7 songs, about 1h 4m this month')
 })

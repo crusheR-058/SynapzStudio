@@ -8,6 +8,7 @@
 
 import { File, Paths } from 'expo-file-system'
 import { env } from '@core/config'
+import { makeStations } from '@core/moods'
 import type { Track } from '@core/types'
 
 export type CatalogName = 'indian' | 'bollywood' | 'hollywood' | 'podcasts' | 'stations'
@@ -112,6 +113,16 @@ export async function loadCatalog(name: CatalogName): Promise<CatalogPayload> {
 
 export async function loadTracks(name: CatalogName): Promise<Track[]> {
   return (await loadCatalog(name)).tracks
+}
+
+/** The songs of a mood, the same ones as on the website. */
+export async function loadMood(name: string): Promise<Track[]> {
+  const [bollywood, hollywood, stations] = await Promise.all([
+    loadTracks('bollywood'),
+    loadTracks('hollywood'),
+    loadTracks('stations'),
+  ])
+  return makeStations({ bollywood, hollywood, stations })(name)
 }
 
 /** Catalogues that contribute to the Artists tab. */

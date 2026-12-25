@@ -40,6 +40,12 @@ export const colorsFor = (room: number, light: number) => ({
   accent: oklch(0.84, 0.125, light),
   accentFg: oklch(0.2, 0.04, room),
   accentWash: oklch(0.84, 0.125, light, 0.16),
+
+  /** Behind words that stand on a picture. */
+  shade: oklch(0.15, 0.045, room),
+  /** The recap's own background, from its top to its foot. */
+  dusk: oklch(0.64, 0.14, light),
+  night: oklch(0.36, 0.12, room),
 })
 
 export type Colors = ReturnType<typeof colorsFor>
@@ -76,6 +82,8 @@ export const font = {
 export const typo = {
   display: { fontFamily: font.title, fontSize: 40, lineHeight: 48 },
   title: { fontFamily: font.title, fontSize: 34, lineHeight: 41 },
+  tile: { fontFamily: font.title, fontSize: 27, lineHeight: 33 },
+  tileSmall: { fontFamily: font.title, fontSize: 21, lineHeight: 26 },
   section: { fontFamily: font.bold, fontSize: 20, lineHeight: 26 },
   card: { fontFamily: font.title, fontSize: 18, lineHeight: 23 },
   body: { fontFamily: font.regular, fontSize: 16, lineHeight: 22 },

@@ -94,7 +94,7 @@ import {
 import { searchYT } from '../lib/youtube'
 import { BOLLYWOOD_TRACKS, bollywoodByCategory } from '../lib/bollywood'
 import { picksFor, type SongFrame } from '../lib/picks'
-import { buildRecap, periodStart } from '../lib/recap'
+import { buildRecap, monthLine, periodStart } from '../lib/recap'
 import { HOLLYWOOD_TRACKS, HOLLYWOOD_ARTISTS, hollywoodByArtist } from '../lib/hollywood'
 import {
   isDesktop,
@@ -1334,27 +1334,13 @@ function TodaysPick({ song }: { song: SongFrame }) {
 
 /** Its picture is the listener's own: the hours of the day they play music at. */
 function RecapTile() {
-  const { events, loading } = usePlayEvents()
-  const { byHour, uniqueTracks, minutes } = useMemo(
-    () => buildRecap(events, periodStart('month')),
-    [events],
-  )
-  const most = Math.max(1, ...byHour)
-  const songs = `${uniqueTracks} song${uniqueTracks === 1 ? '' : 's'}`
-  const time = minutes < 60 ? `${minutes} min` : fmtDuration(minutes * 60)
+  const { events } = usePlayEvents()
+  const recap = useMemo(() => buildRecap(events, periodStart('month')), [events])
+  const most = Math.max(1, ...recap.byHour)
   return (
-    <HomeTile
-      area="recap"
-      name="Your Recap"
-      note={
-        loading || !uniqueTracks
-          ? 'Your month in music'
-          : `${songs}, about ${time} this month`
-      }
-      view={{ type: 'recap' }}
-    >
+    <HomeTile area="recap" name="Your Recap" note={monthLine(recap)} view={{ type: 'recap' }}>
       <div className="htile__hours" aria-hidden>
-        {byHour.map((n, h) => (
+        {recap.byHour.map((n, h) => (
           <i key={h} style={{ height: `${(n / most) * 100}%` }} />
         ))}
       </div>

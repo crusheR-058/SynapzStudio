@@ -68,14 +68,18 @@ picture in the mini player, and the player screen pulls it into its own.
 The app takes its colours from the picture of the song on show, like the web app.
 `src/lib/songLight.tsx` decides which song that is and hands out the colours:
 
-- `useColor()` gives the current colours, `useShown()` the song and its scene.
+- `useColor()` gives the current colours, `useShown()` the scene the song is in.
 - `themed((color) => ({ … }))` is `StyleSheet.create` for styles that follow them.
 - `<Screen>` is the background every screen stands in; `<Picture>` shows a song's
   picture in a box of any shape.
 
+Home shows the same songs as the website's. Both take them from `core/picks.ts`,
+`core/moods.ts` and `core/mixes.ts`.
+
 Sizes and typefaces are in `src/ui/theme.ts`. The typeface is Anek Devanagari
 (`assets/fonts`, under the Open Font License), cut from the variable font to the four
-styles in use.
+styles in use. The original counts `·` and eight more characters as accents, so they take
+no room; these files give them back their width.
 
 ## Catalogue
 
