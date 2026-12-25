@@ -176,7 +176,8 @@ Android key everyone has to remove the app before they can install a newer one.
 The workflow opens a draft release, builds each app into that **one** draft, installs
 and starts the Windows app to see that it works, adds the update files
 ([`scripts/update-feeds.mjs`](scripts/update-feeds.mjs)) and publishes the release once
-all of them are in. For people:
+all of them are in. A run that fails is tried once more by itself
+([`retry-release.yml`](.github/workflows/retry-release.yml)). For people:
 
 - **Windows:** `Synapz-Music-Setup-<v>.exe`
 - **Android:** `Synapz-Music.apk`, the last release's if the phone app didn't change

@@ -18,9 +18,9 @@ each time. When a change is done:
 3. **Push it to `main`**: `git fetch origin`, `git rebase origin/main`,
    `git push origin HEAD:main`.
 4. **Follow the release** in the background until GitHub shows the new version as the
-   latest, about a quarter of an hour, and tell the owner its number. If it fails, repair
-   it: until then nobody gets the change. A push that changes nothing in the apps starts
-   no release.
+   latest, about a quarter of an hour, and tell the owner its number. A run that fails is
+   tried once more by itself. If that fails too, repair it: until then nobody gets the
+   change. A push that changes nothing in the apps starts no release.
 
 Nobody looks at a version before people get it, and a bad one can only be replaced by a
 newer one. So work that is half done, or that the owner wants to see first, stays on its
