@@ -6,17 +6,28 @@ on:
   workflow_run:
     workflows: [Release the apps]
     types: [completed]
+    branches: [main]
 
 permissions:
-  actions: write # let it start the failed jobs again
+  actions: write # let it start the run again
 
 jobs:
   again:
     if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
     runs-on: ubuntu-latest
     steps:
-      # Five minutes later, to give that server some time.
-      - run: sleep 300 && gh run rerun ${{ github.event.workflow_run.id }} --failed
+      # Five minutes later, to give that server some time. From the start, because an upload
+      # that broke off halfway can't be picked up again. And not when a newer run is there:
+      # that one has these changes in it too, and this one could push it out of the queue.
+      - run: |
+          sleep 300
+          newest=$(gh run list --workflow release.yml --branch main --limit 1 --json databaseId --jq '.[].databaseId')
+          if [ "$newest" = "$RUN" ]; then
+            gh run rerun "$RUN"
+          else
+            echo "run $newest is newer"
+          fi
         env:
+          RUN: ${{ github.event.workflow_run.id }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
