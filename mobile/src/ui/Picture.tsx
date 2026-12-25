@@ -1,8 +1,7 @@
 // A song's picture, cut to fill a box of any shape.
 //
-// YouTube's own covers are adverts, so its songs show a plain frame of the video
-// instead (see core/look.ts). A square album cover is shown whole, on a blurred copy
-// of itself.
+// That is the song's own thumbnail, unless a frame of the video is asked for (see
+// core/look.ts). A square album cover is shown whole, on a blurred copy of itself.
 
 import { memo, useState } from 'react'
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
@@ -13,7 +12,7 @@ import { useColor, useShown } from '../lib/songLight'
 export const Picture = memo(function Picture({
   artwork,
   large,
-  frame = 2,
+  frame,
   crop,
   width,
   height,
@@ -22,11 +21,12 @@ export const Picture = memo(function Picture({
   artwork: string
   /** The bigger cover. With it, the picture is a big one: sharper, and it fades in slowly. */
   large?: string
-  /** Which frame of a video; 0 when they are all black. */
+  /** Show this frame of the video rather than its thumbnail; 0 when they are all black. */
   frame?: number
   /**
-   * shortcut: only the shown song's frames are read for black bars. In a list, an old
-   * film keeps those at its sides; read each row's frame if that bothers anyone.
+   * Hangs the frame's black bars out over the edge.
+   * shortcut: an artist's picture goes without it, so a frame of an old film keeps those
+   * at its sides; read these frames too if that bothers anyone.
    */
   crop?: Look['crop']
   width: number
@@ -43,7 +43,7 @@ export const Picture = memo(function Picture({
   const source = sources[tried]
 
   // As wide as fills the box once the frame's black bars hang out over its edge.
-  const w = Math.max(width * (crop?.['--zx'] ?? 1.06), (height * (crop?.['--zy'] ?? 1.01) * 16) / 9)
+  const w = Math.max(width * (crop?.['--zx'] ?? 1.01), (height * (crop?.['--zy'] ?? 1.01) * 16) / 9)
   const h = (w * 9) / 16
   const film = {
     position: 'absolute' as const,

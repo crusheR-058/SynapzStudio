@@ -152,6 +152,7 @@ export default function ArtistsScreen() {
             >
               <Picture
                 artwork={covers.get(item.name.trim().toLowerCase()) ?? ''}
+                frame={2}
                 width={card}
                 height={Math.round(card * 0.62)}
                 style={styles.picture}

@@ -215,7 +215,7 @@ export function RecapView() {
                   <li key={a.artist}>
                     <button className="rank__row" onClick={() => goArtist(a.artist)}>
                       <span className="rank__n">{i + 1}</span>
-                      <Cover src={a.artwork} alt={a.artist} className="rank__art rank__art--round" />
+                      <Cover src={a.artwork} alt={a.artist} className="rank__art rank__art--round" frame={2} />
                       <span className="rank__meta">
                         <b title={a.artist}>{a.artist}</b>
                       </span>

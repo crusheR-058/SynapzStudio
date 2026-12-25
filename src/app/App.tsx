@@ -564,7 +564,7 @@ export function Cover({
   fallbackSrc,
   alt,
   className,
-  frame = 2,
+  frame,
 }: {
   src?: string
   /**
@@ -577,11 +577,10 @@ export function Cover({
   fallbackSrc?: string
   alt: string
   className?: string
-  /** Which frame of a video to prefer. */
+  /** Show this frame of the video rather than its own thumbnail. */
   frame?: number
 }) {
-  // YouTube's own covers are adverts, so a plain frame of the video goes first.
-  const frames = [frame, 3, 1].map((n) => frameUrl(src, n, 'mq')).filter(Boolean)
+  const frames = frame ? [frame, 3, 1].map((n) => frameUrl(src, n, 'mq')).filter(Boolean) : []
   const sources = [...frames, src, fallbackSrc].filter((s): s is string => !!s)
   // Kept with its artwork — persistent Cover instances (player bar, mini player)
   // are reused across tracks, so without this one broken image would show the
@@ -2275,7 +2274,7 @@ function ArtistsView() {
                   className="artistcard"
                   onClick={() => navigate({ type: 'artist', name: a.name }, 'artists')}
                 >
-                  <Cover src={covers.get(a.name)} alt={a.name} className="artistcard__art" />
+                  <Cover src={covers.get(a.name)} alt={a.name} className="artistcard__art" frame={2} />
                   <b>{a.name}</b>
                   <i>{a.count} songs</i>
                 </button>
@@ -2306,6 +2305,7 @@ function ArtistView({ name }: { name: string }) {
           src={tracks[0]?.artwork || ''}
           alt={name}
           className="phead__cover phead__cover--artist"
+          frame={2}
         />
         <div className="phead__meta">
           <span className="phead__type">

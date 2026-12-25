@@ -1,9 +1,11 @@
-// The pictures the app is built around, and the colours it takes from them.
+// The big pictures the app is built around, and the colours it takes from them.
 //
-// YouTube's cover images are adverts ("600 MILLION+ VIEWS"), but it also serves
-// three plain frames of every video, from a quarter, a half and three quarters
-// of the way in. Those are what the app shows. Reading their pixels gives the
-// app its colours, and finds the black bars around a film so they can be cut off.
+// In a list, a song shows its own YouTube thumbnail. That one is full of words
+// ("600 MILLION+ VIEWS"), so where a title is printed over the picture, or only a
+// part of it fits, the app shows a plain frame of the video: YouTube serves three,
+// from a quarter, a half and three quarters of the way in. Reading their pixels
+// gives the app its colours, and finds the black bars around a film so they can be
+// cut off.
 
 /** The frame at a quarter (1), half (2) or three quarters (3) of a YouTube song; '' for others. */
 export function frameUrl(artwork: string | undefined, frame: number, size: 'maxres' | 'sd' | 'mq') {

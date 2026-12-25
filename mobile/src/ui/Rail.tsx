@@ -1,4 +1,4 @@
-// A row of songs to swipe through, shown as film stills — the web app's sections.
+// A row of songs to swipe through, shown by their thumbnails — the web app's sections.
 
 import { FlatList, Pressable, View } from 'react-native'
 import type { Track } from '@core/types'
@@ -6,7 +6,7 @@ import { songName } from '@core/songname'
 import { themed } from '../lib/songLight'
 import { Picture } from './Picture'
 import { Txt } from './Txt'
-import { radius, space, WIDE } from './theme'
+import { radius, space } from './theme'
 
 const CARD = 226
 
@@ -61,7 +61,7 @@ function Card({ track, onPress }: { track: Track; onPress: () => void }) {
       <Picture
         artwork={track.artwork}
         width={CARD}
-        height={Math.round(CARD / WIDE)}
+        height={Math.round((CARD * 9) / 16)}
         style={styles.picture}
       />
       <Txt variant="card" numberOfLines={1}>

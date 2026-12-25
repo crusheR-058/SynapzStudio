@@ -13,11 +13,11 @@ import { songName } from '@core/songname'
 import { themed, useColor } from '../lib/songLight'
 import { Picture } from './Picture'
 import { Txt } from './Txt'
-import { radius, space, WIDE } from './theme'
+import { radius, space } from './theme'
 
 /** Fixed, so that a list of thousands never has to measure its rows. */
 export const ROW_HEIGHT = 60
-export const THUMB = { width: 84, height: Math.round(84 / WIDE) }
+export const THUMB = { width: 84, height: 47 }
 
 export const TrackRow = memo(function TrackRow({
   track,

@@ -18,13 +18,14 @@ export function useMixes(): { mixes: Mix[]; loading: boolean } {
 }
 
 // Three slices of the mix's artwork; falls back to one image, then to the
-// placeholder Cover already draws.
+// placeholder Cover already draws. The slices are frames of the videos: a third of a
+// thumbnail would cut through the words on it.
 export function MixArt({ mix, className = '' }: { mix: Mix; className?: string }) {
   if (mix.art.length >= 3) {
     return (
       <div className={`mixart ${className}`}>
         {mix.art.slice(0, 3).map((src, i) => (
-          <Cover key={i} src={src} alt="" />
+          <Cover key={i} src={src} alt="" frame={2} />
         ))}
       </div>
     )

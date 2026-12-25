@@ -242,7 +242,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .navitem__art {
   width: 46px;
-  height: 20px;
+  height: 26px;
   border-radius: 3px;
 }
 /* The same height and colour as the player bar it stands beside. */
@@ -647,7 +647,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .card__art > .cover,
 .card__art > .mixart {
-  aspect-ratio: 2.39;
+  aspect-ratio: 16 / 9;
   border-radius: 7px;
 }
 .card:hover .card__art {
@@ -822,7 +822,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   /* Long lists (Bollywood is 700+ rows): let the browser skip layout/paint for
      rows that aren't near the viewport, so opening + scrolling stays smooth. */
   content-visibility: auto;
-  contain-intrinsic-size: auto 56px;
+  contain-intrinsic-size: auto 63px;
 }
 .trow:hover {
   background: var(--panel);
@@ -856,7 +856,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .trow__art {
   width: 84px;
-  height: 36px;
+  height: 47px;
   flex: 0 0 84px;
   border-radius: 4px;
 }
@@ -960,12 +960,12 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   place-items: center;
   color: var(--muted-foreground);
 }
-/* A frame of a film. It fills its box, however wide, and hangs its black bars out
-   over the edge: --zx and --zy say how much bigger it has to be for that, and
-   --fy which part of the height to keep (cropFor in core/look.ts). */
+/* A video's thumbnail, or a frame of it. It fills its box, however wide, and hangs a
+   frame's black bars out over the edge: --zx and --zy say how much bigger it has to be
+   for that, and --fy which part of the height to keep (cropFor in core/look.ts). */
 .cover--film img,
 .still img {
-  --w: max(100cqw * var(--zx, 1.06), 100cqh * var(--zy, 1.01) * 16 / 9);
+  --w: max(100cqw * var(--zx, 1.01), 100cqh * var(--zy, 1.01) * 16 / 9);
   position: absolute;
   inset: calc((100cqh - var(--w) * 9 / 16) * var(--fy, 0.5)) auto auto 50%;
   width: var(--w);
@@ -1122,7 +1122,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .player__art {
   width: 104px;
-  height: 44px;
+  height: 58px;
   border-radius: 4px;
 }
 .player__meta {
@@ -2089,9 +2089,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   background: linear-gradient(120deg, oklch(0.84 0.125 var(--light-h) / 0.36), oklch(0.45 0.14 var(--room-h) / 0.26));
 }
 .fav__art {
-  width: 84px;
-  height: 84px;
-  flex: 0 0 84px;
+  width: 128px;
+  height: 72px;
+  flex: 0 0 128px;
   border-radius: 10px;
 }
 .fav__meta {
@@ -2463,7 +2463,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .qrow__art {
   width: 84px;
-  height: 36px;
+  height: 47px;
   flex: 0 0 84px;
   border-radius: 4px;
 }
@@ -3039,8 +3039,8 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   text-align: left;
 }
 .mini__art {
-  width: 88px;
-  height: 37px;
+  width: 84px;
+  height: 47px;
   border-radius: 4px;
 }
 .mini__meta {
@@ -3958,7 +3958,7 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .shadd__row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 36px;
+  grid-template-columns: 71px minmax(0, 1fr) 36px;
   align-items: center;
   gap: 12px;
   padding: 6px 8px;
@@ -3968,10 +3968,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   background: var(--panel);
 }
 .shadd__art {
-  width: 40px;
+  width: 71px;
   height: 40px;
-  flex: 0 0 40px;
-  border-radius: 8px;
+  border-radius: 4px;
 }
 .shadd__meta {
   min-width: 0;
@@ -4845,12 +4844,12 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   color: var(--muted-foreground);
 }
 .rank__art {
-  width: 44px;
+  width: 78px;
   height: 44px;
-  flex: 0 0 44px;
-  border-radius: 8px;
+  border-radius: 4px;
 }
 .rank__art--round {
+  width: 44px;
   border-radius: 50%;
 }
 .rank__meta {
@@ -5073,14 +5072,15 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 .friend__play {
   position: relative;
-  flex: 0 0 44px;
-  width: 44px;
+  flex: 0 0 78px;
+  width: 78px;
   height: 44px;
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
 }
 .friend__art {
-  border-radius: 8px;
+  height: 100%;
+  border-radius: 4px;
 }
 .friend__play > span {
   position: absolute;
@@ -5392,10 +5392,9 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
   background: rgba(255, 255, 255, 0.05);
 }
 .room__art {
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
-  border-radius: 6px;
+  width: 57px;
+  height: 32px;
+  border-radius: 4px;
 }
 .room__reqmeta {
   flex: 1 1 auto;
