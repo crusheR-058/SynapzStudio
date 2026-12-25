@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep '\"stop_hook_active\": *true' >/dev/null && exit 0; [ -z \"$(git status --porcelain; git log --oneline origin/main..HEAD)\" ] && exit 0; echo 'There is work here that is not on main yet. If it is yours and finished, ship it now, as CLAUDE.md says. If it is half done, not yours, or the owner wants to see it first, leave it. Then give your whole answer again, because only your last message is shown.' >&2; exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

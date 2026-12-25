@@ -135,22 +135,24 @@ logic with the web app through `core/`. People install it from a file: the websi
 offers **Get the app** to anyone who opens it on an Android phone, and it is on the
 [latest release](https://github.com/crusheR-058/SynapzStudio/releases/latest) as
 `Synapz-Music.apk`. Android asks once to allow installs from the browser. A newer
-version installs over the old one and keeps everything in it; the app does not look
-for new versions by itself.
+version installs over the old one and keeps everything in it; Home says when there is
+one.
 
 ## Publish a release
 
-One tag builds and publishes everything: the Windows and macOS installers, the Android
-app, and the files that installed desktop apps update from. Bump the version, push the
-tag and let CI do the rest:
+Push to `main`. If that changes anything the apps are made of,
+[`.github/workflows/release.yml`](.github/workflows/release.yml) tests it, builds the
+Windows and Android apps and publishes them as the next version. Installed desktop apps
+download it by themselves and switch to it when they are closed; the Android app offers
+it on Home. Nobody approves a version in between, and one that is out can only be
+replaced by a newer one, so unfinished work belongs on a branch.
 
-```bash
-npm version 1.6.0             # sets it in package.json, commits, tags v1.6.0
-git push origin main v1.6.0
-```
-
-The tag must match the version in `package.json` or the workflow stops: installed
-apps compare against that version, so a tag without the bump updates nobody.
+- **The number** counts up by itself: 1.7.0, 1.7.1 and so on. For a bigger step, raise it
+  first: `npm version 1.8.0 --no-git-tag-version`.
+- **The Mac apps** are only built on request: in the Actions tab, open **Release the
+  apps**, choose **Run workflow** and tick the box.
+- **To try the workflow itself**, run it the same way on another branch. It builds
+  everything and stops at a draft release.
 
 These go in the repo's Actions settings (Settings → Secrets and variables → Actions)
 and the workflow stops without the required ones:
@@ -171,13 +173,13 @@ and the workflow stops without the required ones:
 with them. Without the desktop key nobody's app updates itself again; without the
 Android key everyone has to remove the app before they can install a newer one.
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) opens a draft
-release, builds each app into that **one** draft, adds the update files
-([`scripts/update-feeds.mjs`](scripts/update-feeds.mjs)) and publishes it once all of
-them are in. For people:
+The workflow opens a draft release, builds each app into that **one** draft, installs
+and starts the Windows app to see that it works, adds the update files
+([`scripts/update-feeds.mjs`](scripts/update-feeds.mjs)) and publishes the release once
+all of them are in. For people:
 
 - **Windows:** `Synapz-Music-Setup-<v>.exe`
-- **Android:** `Synapz-Music.apk`
+- **Android:** `Synapz-Music.apk`, the last release's if the phone app didn't change
 - **macOS Apple Silicon:** `Synapz-Music-<v>-arm64.dmg`
 - **macOS Intel:** `Synapz-Music-<v>-x64.dmg`
 

@@ -25,7 +25,8 @@ ANDROID_KEYSTORE_FILE=… ANDROID_KEYSTORE_PASSWORD=… npm run apk
 
 makes `Synapz-Music.apk`, signed and ready to open on a phone (Android 7 or later). The
 release workflow runs the same command and puts the file on the GitHub release, where
-the website's **Get the app** link points.
+the website's **Get the app** link points and Home looks for newer versions
+(`src/lib/update.ts`).
 
 The key file is not in the repository. To make one for your own builds:
 
@@ -36,7 +37,8 @@ keytool -genkeypair -keystore android-release.jks -storetype PKCS12 -alias synap
 
 Android only installs an update over an app signed with the same key, so keep that file
 and its password. The version comes from the `package.json` of the repository
-(`app.config.js`), and each release needs a higher one.
+(`app.config.js`). Releases count on from there, so a phone with a newer one refuses an
+app you built yourself until you raise that version.
 
 The `android/` folder is generated from `app.json` on every build. Change `app.json`,
 not that folder.

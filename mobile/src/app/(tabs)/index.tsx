@@ -3,7 +3,16 @@
 // chips over it, and real music underneath.
 
 import { useCallback, useEffect, useState } from 'react'
-import { Pressable, RefreshControl, ScrollView, View, useWindowDimensions } from 'react-native'
+import {
+  AppState,
+  Linking,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native'
+import Constants from 'expo-constants'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { Heart, Pause, Play, Plus } from 'lucide-react-native'
@@ -16,6 +25,7 @@ import { loadTracks, prewarm } from '../../lib/catalog'
 import { useHistory } from '../../lib/history'
 import { useLikes } from '../../lib/likes'
 import { themed, useColor, useShown } from '../../lib/songLight'
+import { APK, newerThan } from '../../lib/update'
 import { Still } from '../../ui/Picture'
 import { Rail } from '../../ui/Rail'
 import { Room, Screen } from '../../ui/Room'
@@ -31,6 +41,9 @@ const SLICES = [
 ] as const
 
 const STILL = 430
+
+/** How often to ask for a new version: as often as the desktop app does. */
+const ASK_EVERY = 6 * 60 * 60 * 1000
 
 export default function HomeScreen() {
   const styles = useStyles()
@@ -109,6 +122,7 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.rows}>
+          <NewVersion />
           {failed && (
             <View style={styles.notice}>
               <Txt variant="label">You seem to be offline</Txt>
@@ -134,6 +148,50 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
     </Screen>
+  )
+}
+
+/** Android installs nothing by itself, so a new version waits here for a tap. */
+function NewVersion() {
+  const styles = useStyles()
+  const [version, setVersion] = useState<string | null>(null)
+
+  useEffect(() => {
+    let asked = 0
+    const ask = () => {
+      if (Date.now() - asked < ASK_EVERY) return
+      asked = Date.now()
+      newerThan(Constants.expoConfig?.version).then(setVersion, () => {
+        asked = 0 // Offline: ask again the next time.
+      })
+    }
+    ask()
+    // A phone can keep the app in the background for days.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') ask()
+    })
+    return () => sub.remove()
+  }, [])
+
+  if (!version) return null
+  return (
+    <View style={[styles.notice, styles.update]}>
+      <View style={{ flex: 1 }}>
+        <Txt variant="label">Version {version} is out</Txt>
+        <Txt variant="caption" tone="dim">
+          Open the file when it has downloaded. Your music stays.
+        </Txt>
+      </View>
+      <Pressable
+        style={({ pressed }) => [styles.play, pressed && { opacity: 0.85 }]}
+        onPress={() => void Linking.openURL(APK)}
+        accessibilityRole="button"
+      >
+        <Txt variant="label" tone="accentFg">
+          Download
+        </Txt>
+      </Pressable>
+    </View>
   )
 }
 
@@ -255,4 +313,5 @@ const useStyles = themed((color) => ({
     borderRadius: radius.lg,
     backgroundColor: color.panel,
   },
+  update: { flexDirection: 'row', alignItems: 'center', gap: space.md },
 }))

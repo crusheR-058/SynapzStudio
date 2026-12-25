@@ -1,16 +1,21 @@
-name: Release the desktop and Android apps
+name: Release the apps
 
-# Cut a release by pushing a version tag that matches package.json, e.g.:
-#   npm version 1.0.0 && git push origin main v1.0.0
-# To run it again by hand from the Actions tab, pick that tag (not a branch) under
-# "Use workflow from".
+# Every change to the apps that reaches `main` goes out as a new version, to everyone who
+# has them: the desktop app updates itself, and the phone app offers the new one on Home.
+# Nobody looks at it in between, so it only goes out if every check in here passes.
 #
-# Shape: `draft` checks the tag and settings and opens ONE draft release, the
-# build jobs make the Windows (.exe), macOS (.dmg) and Android (.apk) apps and
-# upload straight into it, and `publish` adds the files installed apps update from
-# and flips the release visible once every build has landed. Opening the release up
-# front is what stops the parallel jobs from racing to create it and splitting the
-# assets across duplicate drafts.
+# Its number is one more than the last release's: 1.7.0, 1.7.1, … For a bigger step, raise
+# the version in package.json. Each job writes the number into its own copy of that file;
+# nothing is committed.
+#
+# "Run workflow" in the Actions tab does the same by hand. On another branch than main it
+# stops short of publishing, which is the way to try a change to this file.
+#
+# Shape: `draft` does the quick checks and opens ONE draft release, the build jobs make
+# the Windows (.exe), Android (.apk) and macOS (.dmg) apps and upload straight into it,
+# and `publish` adds the files installed apps update from and flips the release visible
+# once every build has landed. Opening the release up front is what stops the parallel
+# jobs from racing to create it and splitting the assets across duplicate drafts.
 #
 # Installers deliberately do NOT go through actions/upload-artifact: artifact
 # storage on the free tier is 500MB, and filling it once failed EVERY subsequent
@@ -18,31 +23,69 @@ name: Release the desktop and Android apps
 # Uploading to the release directly has no such cap.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    # What the apps are not made of. Something missing here costs them an update too many,
+    # not one too few.
+    paths-ignore:
+      - '**.md'
+      - LICENSE
+      - .env.example
+      - .gitignore
+      - .claude/**
+      - .github/**
+      - tests/**
+      - server/** # for development
+      # The website's own: hosting, server, database and front page
+      - .vercelignore
+      - vercel.json
+      - api/**
+      - lib/**
+      - supabase/**
+      - src/app/Landing.tsx
+      - src/styles/landing.css
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Build the Mac apps too. Other releases wait until GitHub has a Mac free.
+        type: boolean
 
 permissions:
   contents: write # let the jobs create and populate the GitHub Release
 
+# One at a time, because each counts on from the one before. If several are waiting, only
+# the newest stays, and it has the changes of the others in it.
+concurrency:
+  group: release
+
 env:
-  TAG: ${{ github.ref_name }}
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  # Open the release as a draft so users never see a half-populated one, and so
-  # the build jobs have a single target to upload into.
+  # Check what takes a minute before building what takes a quarter of an hour. Then open
+  # the release as a draft, so users never see a half-populated one, and so the build jobs
+  # have a single target to upload into.
   draft:
     runs-on: ubuntu-latest
+    outputs:
+      last: ${{ steps.next.outputs.last }}
+      version: ${{ steps.next.outputs.version }}
+      phone: ${{ steps.next.outputs.phone }}
+      systems: ${{ steps.next.outputs.systems }}
+    env:
+      MAC: ${{ inputs.mac }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # everything since the last release
 
-      # Everything below names the release after the ref, so a branch would
-      # publish a release called "main". Installed apps compare against the
-      # version in package.json, so a tag ahead of it would update nobody. And an
-      # unset variable builds an app without sign-in, which every install would
-      # then update to. Without its key an update is refused by the installed apps,
-      # and an Android app signed with another key can't replace the one people have.
-      - name: Check the tag and settings
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # An unset variable builds an app without sign-in, which every install would then
+      # update to. Without its key an update is refused by the installed apps, and an
+      # Android app signed with another key can't replace the one people have.
+      - name: Check the settings
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
@@ -50,11 +93,6 @@ jobs:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          want="v$(node -p "require('./package.json').version")"
-          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$TAG" != "$want" ]; then
-            echo "::error::releases are built from the tag $want (the version in package.json), not from $GITHUB_REF_TYPE $TAG"
-            exit 1
-          fi
           if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
             echo "::error::set the VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY repository variables"
             exit 1
@@ -64,49 +102,90 @@ jobs:
             exit 1
           fi
 
-      - name: Open the draft release
+      - run: npm ci
+
+      - run: npx tsc --noEmit
+
+      - run: npm test
+
+      - name: Work out what to release
+        id: next
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists — reusing it"
-            exit 0
+          last=$(gh release list --exclude-drafts --json tagName --jq '.[].tagName' | sort -V | tail -1)
+          version=$(node scripts/next-version.mjs "$last" "$(node -p "require('./package.json').version")")
+
+          # Running an old run again would hand everyone old code as the newest version.
+          if ! git merge-base --is-ancestor "$last" HEAD; then
+            echo "::error::this commit lacks changes that $last has"
+            exit 1
           fi
-          gh release create "$TAG" --draft \
-            --title "Synapz Music $TAG" \
-            --notes "Synapz Music $TAG for computers and Android phones.
+
+          # On a phone people install each version themselves, so there is only a new one
+          # when the phone app changed.
+          phone=true
+          if git diff --quiet "$last" HEAD -- mobile core; then phone=false; fi
+
+          # GitHub has never given this project a Mac to build on, and a release waits for
+          # all of its builds. So the Mac apps are only in it when asked for.
+          systems='{"os":"windows-latest","target":"x86_64-pc-windows-msvc","ytdlp":"yt-dlp.exe"}'
+          if [ "$MAC" = true ]; then
+            systems+=',{"os":"macos-latest","target":"aarch64-apple-darwin","arch":"arm64","ytdlp":"yt-dlp_macos"}'
+            systems+=',{"os":"macos-latest","target":"x86_64-apple-darwin","arch":"x64","ytdlp":"yt-dlp_macos"}'
+          fi
+
+          printf '%s\n' "last=$last" "version=$version" "phone=$phone" "systems=[$systems]" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Open the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LAST: ${{ steps.next.outputs.last }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          # What a run that failed left behind. It can't be a release people have: this
+          # version is higher than all of those.
+          gh release delete "v$VERSION" --yes 2>/dev/null || true
+
+          if [ "$MAC" = true ]; then
+            mac="- **macOS — Apple Silicon (M1 and later):** \`Synapz-Music-$VERSION-arm64.dmg\`
+          - **macOS — Intel:** \`Synapz-Music-$VERSION-x64.dmg\`"
+            open="
+          - **macOS:** the app is ad-hoc signed, so **right-click the app → Open → Open**. If macOS still says it's \"damaged\", open Terminal and run \`xattr -cr \"/Applications/Synapz Music.app\"\`, then open it."
+          else
+            # The website sends Macs to the same one (src/lib/invite.ts).
+            mac="- **macOS:** [version 1.5.0](https://github.com/$GH_REPO/releases/tag/v1.5.0) for now, without shared playlists and Listen Along."
+            open=""
+          fi
+
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
+            --title "Synapz Music v$VERSION" --notes-file - <<EOF
+          Synapz Music v$VERSION for computers and Android phones.
 
           **Downloads**
-          - **Windows:** \`Synapz-Music-Setup-*.exe\`
+          - **Windows:** \`Synapz-Music-Setup-$VERSION.exe\`
           - **Android:** \`Synapz-Music.apk\`
-          - **macOS — Apple Silicon (M1 and later):** \`Synapz-Music-*-arm64.dmg\`
-          - **macOS — Intel:** \`Synapz-Music-*-x64.dmg\`
+          $mac
 
           The other files are what installed apps update themselves from.
 
-          **Opening it:**
+          **Opening it**
           - **Windows:** SmartScreen → *More info* → *Run anyway*.
-          - **Android:** open the file, allow your browser to install apps when asked, then *Install*. Newer versions install over the old one and keep your music.
-          - **macOS:** the app is ad-hoc signed, so **right-click the app → Open → Open**. If macOS still says it's \"damaged\", open Terminal and run \`xattr -cr \"/Applications/Synapz Music.app\"\`, then open it."
+          - **Android:** open the file, allow your browser to install apps when asked, then *Install*. Newer versions install over the old one and keep your music.$open
+
+          **Changed since $LAST**
+          $(git log --no-merges --format='- %s' "$LAST"..HEAD)
+          EOF
 
   desktop:
     needs: draft
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            ytdlp: yt-dlp.exe
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            arch: arm64
-            ytdlp: yt-dlp_macos
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            arch: x64
-            ytdlp: yt-dlp_macos
+        include: ${{ fromJSON(needs.draft.outputs.systems) }}
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.draft.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -115,13 +194,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
+
+      - run: npm pkg set version="$VERSION"
 
       - run: rustup update stable --no-self-update && rustup target add ${{ matrix.target }}
 
       - run: npm ci
-
-      - run: npm test
 
       # yt-dlp is gitignored, so fetch the right per-OS binary into bin/ — it's
       # copied into the app's resources (powers the keyless YouTube/Bollywood search).
@@ -198,8 +277,13 @@ jobs:
           VITE_YOUTUBE_API_KEY: ${{ vars.VITE_YOUTUBE_API_KEY }}
         run: npx tauri build --target ${{ matrix.target }} $SIGNING
 
+      - name: Install it and see that it starts
+        if: runner.os == 'Windows'
+        run: node scripts/try-installer.mjs src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe "$VERSION"
+
       # Under names without spaces: GitHub rewrites a space in an asset's name to a
-      # dot, and the update files would then point at nothing.
+      # dot, and the update files would then point at nothing. And without --clobber, so
+      # that running an old run again can't swap the files of a version people have.
       - name: Upload the installer to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -208,19 +292,22 @@ jobs:
           bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
           name="Synapz-Music"
           if [ "$RUNNER_OS" = Windows ]; then
-            cp "$bundle"/nsis/*-setup.exe "out/$name-Setup-${TAG#v}.exe"
-            cp "$bundle"/nsis/*-setup.exe.sig "out/$name-Setup-${TAG#v}.exe.sig"
+            cp "$bundle"/nsis/*-setup.exe "out/$name-Setup-$VERSION.exe"
+            cp "$bundle"/nsis/*-setup.exe.sig "out/$name-Setup-$VERSION.exe.sig"
           else
             # The .app.tar.gz is what a Mac updates itself from; the .dmg is for people.
-            cp "$bundle"/dmg/*.dmg "out/$name-${TAG#v}-${{ matrix.arch }}.dmg"
-            cp "$bundle"/macos/*.app.tar.gz "out/$name-${TAG#v}-${{ matrix.arch }}.app.tar.gz"
-            cp "$bundle"/macos/*.app.tar.gz.sig "out/$name-${TAG#v}-${{ matrix.arch }}.app.tar.gz.sig"
+            cp "$bundle"/dmg/*.dmg "out/$name-$VERSION-${{ matrix.arch }}.dmg"
+            cp "$bundle"/macos/*.app.tar.gz "out/$name-$VERSION-${{ matrix.arch }}.app.tar.gz"
+            cp "$bundle"/macos/*.app.tar.gz.sig "out/$name-$VERSION-${{ matrix.arch }}.app.tar.gz.sig"
           fi
-          gh release upload "$TAG" out/* --clobber
+          gh release upload "v$VERSION" out/*
 
   android:
     needs: draft
+    if: needs.draft.outputs.phone == 'true'
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.draft.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -233,7 +320,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - run: npm pkg set version="$VERSION"
+
       - run: npm ci
+        working-directory: mobile
+
+      - run: npx tsc --noEmit
         working-directory: mobile
 
       - name: Build the app
@@ -249,18 +341,29 @@ jobs:
           echo "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.jks"
           ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/android.jks" npm run apk
 
+      # With a wrong number inside, the app would offer the same version again and again.
+      - name: Check its version
+        working-directory: mobile
+        run: |
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)
+          "$aapt2" dump badging Synapz-Music.apk | grep -F "versionName='$VERSION'"
+
       - name: Upload the app to the release
         working-directory: mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" Synapz-Music.apk --clobber
+        run: gh release upload "v$VERSION" Synapz-Music.apk
 
   # Every build is in place — add the update files and make the release visible.
   publish:
-    needs: [desktop, android]
+    needs: [draft, desktop, android]
+    # Also when there is no new phone app, but not when something failed.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LAST: ${{ needs.draft.outputs.last }}
+      VERSION: ${{ needs.draft.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -268,9 +371,12 @@ jobs:
       # that this version exists.
       - name: Write the update files
         run: |
-          gh release download "$TAG" --dir out
-          node scripts/update-feeds.mjs out
-          gh release upload "$TAG" out/latest.json out/latest.yml out/latest-mac.yml --clobber
+          npm pkg set version="$VERSION"
+          gh release download "v$VERSION" --dir new
+          gh release download "$LAST" --dir last --pattern 'latest*' --pattern Synapz-Music.apk
+          node scripts/update-feeds.mjs new last
+          gh release upload "v$VERSION" new/latest* new/Synapz-Music.apk --clobber
 
       - name: Publish the release
-        run: gh release edit "$TAG" --draft=false
+        if: github.ref == 'refs/heads/main'
+        run: gh release edit "v$VERSION" --draft=false --latest

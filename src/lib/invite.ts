@@ -89,7 +89,8 @@ const RELEASES = 'https://github.com/crusheR-058/SynapzStudio/releases'
 /** Where to send someone who doesn't have the app yet: an Android phone gets the app itself. */
 export function downloadUrl(os = device()): string {
   if (os === 'Android') return `${RELEASES}/latest/download/Synapz-Music.apk`
-  // shortcut: v1.6.0 came out without a Mac app; drop this line once a release has one.
+  // shortcut: releases come without the Mac apps (release.yml), so this names the last one
+  // that has them; drop this line once every release does.
   if (os === 'Mac') return `${RELEASES}/tag/v1.5.0`
   return `${RELEASES}/latest`
 }
