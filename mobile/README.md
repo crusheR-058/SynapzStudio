@@ -53,15 +53,23 @@ Two engines behind one queue, chosen per track:
 | Source | Engine | Background | Lock screen |
 |---|---|---|---|
 | Audius | expo-audio | yes | yes |
-| YouTube | embed, video visible | **no** | no |
+| YouTube | embed, video hidden | **no** | no |
 
-YouTube tracks play only with the video on screen and pause when you leave the
-app. That is not a limitation to route around: the embed's terms forbid
-background and audio-only playback, and Play review looks for exactly this.
-Never port the yt-dlp path from the desktop app to mobile.
+YouTube tracks play only while the app is open, and pause when you leave it or the
+phone locks. That is not a limitation to route around: never port the yt-dlp path from
+the desktop app to mobile.
 
-The video is mounted once, over the navigator (`src/lib/VideoHost.tsx`). It is the
-picture in the mini player, and the player screen pulls it into its own.
+The song's video is never seen: YouTube's player is mounted once, beside the screen
+(`src/lib/VideoHost.tsx`), and the screens show the song's picture. It has to stay a
+normal view there, because Android pauses the video of a page that it counts as hidden.
+Only the ad that YouTube plays before many songs comes into view, in Now Playing, so
+that people can skip it. What else the video used to show, the app says itself: a circle
+turns in the play button while a song loads, and a message comes when YouTube can't be
+reached.
+
+`react-native-youtube-iframe` stays at 2.3.0. In 2.4.1, play and pause don't reach the
+player on Android: the first song waits for a tap on its video, and now nobody can give
+it one.
 
 ## How it looks
 

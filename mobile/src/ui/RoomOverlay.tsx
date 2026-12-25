@@ -84,7 +84,7 @@ function Floating({ reaction: { key, emoji, name } }: { reaction: LiveReaction }
 }
 
 const useStyles = themed((color) => ({
-  // From the middle, where neither the video nor the keyboard is.
+  // From the middle, where neither the song's picture nor the keyboard is.
   floating: { position: 'absolute', bottom: '45%', maxWidth: '24%', alignItems: 'center' },
   emoji: { fontSize: 34, lineHeight: 44 },
   name: {

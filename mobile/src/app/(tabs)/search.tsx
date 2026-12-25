@@ -7,14 +7,13 @@
 // app has no referrer to send, so a direct call would 403 every time.
 //
 // Ordering is by capability, not by which answered first. Audius tracks play in
-// the background with lockscreen controls, so they sit at the top; YouTube
-// results play foreground-only with the video on screen, so they sit under a
-// header that says so before anyone taps one.
+// the background with lockscreen controls, so they sit at the top under a header
+// that says so before anyone taps one; YouTube results only play in the foreground.
 
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Search as SearchIcon, Video } from 'lucide-react-native'
+import { Search as SearchIcon } from 'lucide-react-native'
 import type { Track } from '@core/types'
 import { searchTracks } from '@core/audius'
 import { searchYT } from '@core/youtube'
@@ -28,7 +27,7 @@ import { Txt } from '../../ui/Txt'
 import { font, radius, space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from '../../ui/theme'
 
 type Row =
-  | { kind: 'header'; label: string; youtube?: boolean; id: string }
+  | { kind: 'header'; label: string; id: string }
   | { kind: 'track'; track: Track; id: string }
 
 export default function SearchScreen() {
@@ -123,7 +122,6 @@ export default function SearchScreen() {
         renderItem={({ item }) =>
           item.kind === 'header' ? (
             <View style={styles.header}>
-              {item.youtube && <Video size={13} color={color.dim} strokeWidth={2.4} />}
               <Txt variant="label" tone="dim">
                 {item.label}
               </Txt>
@@ -171,16 +169,16 @@ function build(local: Track[], audius: Track[], yt: Track[]): Row[] {
   const seen = new Set<string>()
   const rows: Row[] = []
 
-  const section = (label: string, tracks: Track[], youtube = false) => {
+  const section = (label: string, tracks: Track[]) => {
     const fresh = tracks.filter((t) => !seen.has(t.id) && seen.add(t.id))
     if (!fresh.length) return
-    rows.push({ kind: 'header', label, youtube, id: `h:${label}` })
+    rows.push({ kind: 'header', label, id: `h:${label}` })
     for (const t of fresh) rows.push({ kind: 'track', track: t, id: `t:${t.id}` })
   }
 
   section('Keeps playing when the phone is locked', audius)
   section('From the catalogue', local)
-  section('From YouTube', yt, true)
+  section('From YouTube', yt)
   return rows
 }
 
@@ -203,13 +201,6 @@ const useStyles = themed((color) => ({
     backgroundColor: color.panelStrong,
   },
   input: { flex: 1, color: color.text, fontFamily: font.regular, fontSize: 16 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: space.lg,
-    paddingTop: space.lg,
-    paddingBottom: space.xs,
-  },
+  header: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xs },
   empty: { alignItems: 'center', gap: 5, paddingTop: 90, paddingHorizontal: space.xl },
 }))

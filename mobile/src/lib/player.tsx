@@ -3,7 +3,7 @@
 // The engines themselves live behind PlaybackEngine so this file never knows
 // which one is running. Audius tracks go to the expo-audio engine (real
 // background audio, lockscreen transport); YouTube tracks go to the embed
-// engine, which can only play in the foreground with its video visible.
+// engine, which can only play in the foreground.
 //
 // Choosing the engine per track, rather than per screen, is what lets one queue
 // mix both sources — and it is also the delicate part: the two engines must
@@ -22,6 +22,7 @@ import {
 import { Alert } from 'react-native'
 import type { Track } from '@core/types'
 import { insertNext } from './queue'
+import type { Heard } from './youtube'
 
 export interface PlaybackEngine {
   load(track: Track): Promise<void>
@@ -38,8 +39,10 @@ export interface PlayerState {
   queue: Track[]
   index: number
   isPlaying: boolean
-  /** True while a YouTube track is loaded: the UI must keep the video on screen. */
+  /** True while a YouTube track is loaded: it plays through the video in VideoHost. */
   needsVideo: boolean
+  /** Why a YouTube track is still silent: an ad comes first, or it has to load. */
+  waiting: Heard['waiting']
   /** A Listen Along host picks the songs: the queue doesn't move by itself. */
   following: boolean
 }
@@ -52,11 +55,15 @@ interface PlayerApi extends PlayerState {
   seek: (sec: number) => void
   setPosition: (sec: number) => void
   setPlaying: (v: boolean) => void
+  setWaiting: (why: Heard['waiting']) => void
   setFollowing: (on: boolean) => void
   /** From an engine: the track is over. Plays the next one, or stops after the last. */
   ended: () => void
-  /** From an engine: the track can't be played. Skips it, or says so at the end. */
-  failed: () => void
+  /**
+   * From an engine: the track can't be played. Skips it, or says so at the end. With `false`
+   * it says so at once, because the next one wouldn't play either.
+   */
+  failed: (skip?: boolean) => void
   /** Slot a track in directly after the current one without disturbing the rest. */
   playNext: (track: Track) => void
   /** Jump to a queue position — what the queue screen's rows do. */
@@ -101,6 +108,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const track = queue[index] ?? null
   const [isPlaying, setPlayingState] = useState(false)
   const [positionSec, setPositionState] = useState(0)
+  const [waiting, setWaiting] = useState<Heard['waiting']>(null)
   const [following, setFollowing] = useState(false)
 
   // Engines are registered by their host components (the RNTP service and the
@@ -212,14 +220,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     else setPlaying(false)
   }, [following, jumpTo, setPlaying])
 
-  const failed = useCallback(() => {
+  const failed = useCallback((skip = true) => {
     // While following, the host moves on by itself and the next song is theirs.
     if (following || broken.current) return
     broken.current = true
     // Paused before it finished loading: don't start the next one over that.
     if (!playingRef.current) return
     const { queue, index } = listRef.current
-    if (++failures.current < MAX_FAILURES && index + 1 < queue.length) return jumpTo(index + 1)
+    if (skip && ++failures.current < MAX_FAILURES && index + 1 < queue.length)
+      return jumpTo(index + 1)
     failures.current = 0
     setPlaying(false)
     Alert.alert("Couldn't play this song", 'Check your connection, or try another one.')
@@ -266,6 +275,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       index,
       isPlaying,
       needsVideo: isEmbedTrack(track),
+      waiting,
       following,
       playTrack,
       toggle,
@@ -274,6 +284,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       seek,
       setPosition,
       setPlaying,
+      setWaiting,
       setFollowing,
       ended,
       failed,
@@ -282,7 +293,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       registerEngine,
     }),
     [
-      track, queue, index, isPlaying, following,
+      track, queue, index, isPlaying, waiting, following,
       playTrack, toggle, next, prev, seek, setPosition, setPlaying, ended, failed,
       playNext, jumpTo, registerEngine,
     ],

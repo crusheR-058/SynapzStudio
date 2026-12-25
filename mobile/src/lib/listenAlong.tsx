@@ -123,7 +123,9 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       hostRef.current?.publish({
         track: state.current.track,
         positionSec: state.current.positionSec,
-        isPlaying: state.current.isPlaying,
+        // Guests wait while the host does, for an ad or for the song to load. Or they
+        // would hear its first seconds over and over.
+        isPlaying: state.current.isPlaying && !api.current.waiting,
       })
     }, 1000)
     return () => clearInterval(id)

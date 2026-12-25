@@ -95,5 +95,7 @@ export const typo = {
 /** Height of the mini player; screens pad their scroll content by this. */
 export const MINI_PLAYER_HEIGHT = 74
 export const TAB_BAR_HEIGHT = 58
+/** The buttons above the picture in Now Playing. VideoHost lays an ad over the picture. */
+export const PLAYER_BAR_HEIGHT = 56
 /** The shape of a film: how much wider than high the player's three scenes are. */
 export const WIDE = 2.39

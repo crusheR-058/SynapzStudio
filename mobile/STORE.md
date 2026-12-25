@@ -3,6 +3,10 @@
 Everything the Play Console asks for, with the answers that match what the app
 actually does. Verify current requirements in the Console — Google changes them.
 
+**Put the YouTube video on screen first.** Play review expects YouTube's player to be
+visible, and the app people install from the website hides it (`src/lib/VideoHost.tsx`).
+Up to version 1.8.0 it was the picture in the mini player and in Now Playing.
+
 ## Start the clock first
 
 New **personal** developer accounts must run a closed test with a minimum number

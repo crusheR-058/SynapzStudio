@@ -6,14 +6,11 @@
 // BottomTabBar means importing from a build-internal path that a minor upgrade
 // can move. On the tabs it sits above the bar; elsewhere, at the bottom edge.
 //
-// Its picture is the video itself when the song comes from YouTube: VideoHost lays
-// the player over it.
-//
 // It carries a hairline progress line rather than a scrubber: at this height a
 // draggable track is a mis-tap waiting to happen, and the full screen is one tap
 // away for anyone who wants to seek.
 
-import { Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { useRouter, useSegments } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Play, Pause, SkipForward } from 'lucide-react-native'
@@ -25,23 +22,15 @@ import { Room } from './Room'
 import { Txt } from './Txt'
 import { space, MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT } from './theme'
 
-export const MINI_PICTURE_WIDTH = Math.round((MINI_PLAYER_HEIGHT * 16) / 9)
-
-/** How far the mini player stands above the bottom of the screen. */
-export function useMiniPlayerBottom(): number {
-  const insets = useSafeAreaInsets()
-  const screen: string = useSegments()[0]
-  return insets.bottom + (screen === '(tabs)' ? TAB_BAR_HEIGHT : 0)
-}
+const PICTURE_WIDTH = Math.round((MINI_PLAYER_HEIGHT * 16) / 9)
 
 export function MiniPlayer() {
   const styles = useStyles()
   const color = useColor()
-  const { track, isPlaying, toggle, next } = usePlayer()
+  const { track, isPlaying, waiting, toggle, next } = usePlayer()
   const positionSec = usePosition()
   const router = useRouter()
-  const insets = useSafeAreaInsets()
-  const bottom = useMiniPlayerBottom()
+  const { bottom } = useSafeAreaInsets()
   const screen: string = useSegments()[0]
 
   // The player screen has all of this itself.
@@ -49,10 +38,16 @@ export function MiniPlayer() {
 
   const { title, by } = songName(track)
   const pct = track.duration > 0 ? Math.min(1, positionSec / track.duration) : 0
-  const onTabs = bottom > insets.bottom
 
   return (
-    <View style={[styles.wrap, onTabs ? { bottom } : { bottom: 0, paddingBottom: bottom }]}>
+    <View
+      style={[
+        styles.wrap,
+        screen === '(tabs)'
+          ? { bottom: bottom + TAB_BAR_HEIGHT }
+          : { bottom: 0, paddingBottom: bottom },
+      ]}
+    >
       <Room tone="window" />
       <Pressable
         style={styles.row}
@@ -60,14 +55,14 @@ export function MiniPlayer() {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${title}. Open player.`}
       >
-        <Picture artwork={track.artwork} width={MINI_PICTURE_WIDTH} height={MINI_PLAYER_HEIGHT} />
+        <Picture artwork={track.artwork} width={PICTURE_WIDTH} height={MINI_PLAYER_HEIGHT} />
 
         <View style={styles.meta}>
           <Txt variant="card" numberOfLines={1}>
             {title}
           </Txt>
           <Txt variant="caption" tone="dim" numberOfLines={1}>
-            {by}
+            {waiting === 'ad' ? 'Ad first, then your song' : by}
           </Txt>
         </View>
 
@@ -78,7 +73,9 @@ export function MiniPlayer() {
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
-          {isPlaying ? (
+          {isPlaying && waiting === 'load' ? (
+            <ActivityIndicator size="small" color={color.accentFg} />
+          ) : isPlaying ? (
             <Pause size={18} color={color.accentFg} fill={color.accentFg} />
           ) : (
             <Play size={18} color={color.accentFg} fill={color.accentFg} style={{ marginLeft: 2 }} />
@@ -107,7 +104,7 @@ const useStyles = themed((color) => ({
   progressTrack: {
     ...StyleSheet.absoluteFill,
     bottom: undefined,
-    left: MINI_PICTURE_WIDTH,
+    left: PICTURE_WIDTH,
     height: 2,
     backgroundColor: color.panelStrong,
   },

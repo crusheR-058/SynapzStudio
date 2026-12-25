@@ -2,14 +2,13 @@
 // the phone equivalent of the web app's expanded player.
 //
 // This screen is where the two-engine design stops being an implementation
-// detail: a YouTube track shows its video, because the embed's terms require it
-// stay visible and Play review looks for exactly that. So the picture at the top is
-// the video itself, and a line under the name says when it stops.
+// detail: a YouTube track stops when the phone locks, so a line under the name
+// says so.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { Image } from 'expo-image'
-import { useIsFocused, useRouter } from 'expo-router'
+import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   ChevronDown,
@@ -26,7 +25,6 @@ import type { Track } from '@core/types'
 import { frameUrl } from '@core/look'
 import { songName } from '@core/songname'
 import { usePlayer, usePosition } from '../lib/player'
-import { useVideoSlot } from '../lib/VideoHost'
 import { goBack } from '../lib/nav'
 import { useLikes } from '../lib/likes'
 import { themed, useColor, useShown } from '../lib/songLight'
@@ -36,7 +34,7 @@ import { Screen } from '../ui/Room'
 import { SeekBar } from '../ui/SeekBar'
 import { TrackMenu } from '../ui/TrackMenu'
 import { Txt } from '../ui/Txt'
-import { radius, space, WIDE } from '../ui/theme'
+import { PLAYER_BAR_HEIGHT, radius, space, WIDE } from '../ui/theme'
 
 const EDGE = 22
 
@@ -46,29 +44,10 @@ export default function PlayerScreen() {
   const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const { track, isPlaying, toggle, next, prev, needsVideo } = usePlayer()
-  const { claim } = useVideoSlot()
+  const { track, isPlaying, waiting, toggle, next, prev, needsVideo } = usePlayer()
   const { scene } = useShown()
-  const stageRef = useRef<View>(null)
   const { isLiked, toggle: toggleLike } = useLikes()
   const [menuFor, setMenuFor] = useState<Track | null>(null)
-
-  // Measured in WINDOW coordinates, because VideoHost lives at the root of the
-  // tree and its absolute offsets are relative to the window, not to this screen.
-  const place = useCallback(
-    () =>
-      stageRef.current?.measureInWindow((x, y, w, h) => claim({ x, y, width: w, height: h })),
-    [claim],
-  )
-
-  // Hand the slot back when this screen closes or another one covers it, so the
-  // video goes back to the mini player instead of staying expanded over them.
-  const focused = useIsFocused()
-  useEffect(() => {
-    if (!focused) return
-    place()
-    return () => claim(null)
-  }, [focused, place, claim])
 
   useEffect(() => {
     if (!track) router.dismissTo('/')
@@ -107,23 +86,18 @@ export default function PlayerScreen() {
         </Pressable>
       </View>
 
-      {needsVideo ? (
-        // A placeholder the real player is positioned over.
-        <View
-          ref={stageRef}
-          style={{ width, height: Math.round((width * 9) / 16), backgroundColor: '#000' }}
-          onLayout={() => focused && place()}
-        />
-      ) : (
-        <Picture
-          key={track.id}
-          artwork={track.artwork}
-          large={track.artworkLarge || track.artwork}
-          width={width}
-          // Whole, unless that would leave the words no room.
-          height={Math.min(width, height - insets.top - insets.bottom - 460)}
-        />
-      )}
+      <Picture
+        key={track.id}
+        artwork={track.artwork}
+        large={track.artworkLarge || track.artwork}
+        width={width}
+        height={
+          needsVideo
+            ? Math.round((width * 9) / 16)
+            : // A square cover whole, unless that would leave the words no room.
+              Math.min(width, height - insets.top - insets.bottom - 460)
+        }
+      />
 
       <Lyrics track={track} />
 
@@ -190,7 +164,9 @@ export default function PlayerScreen() {
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
-          {isPlaying ? (
+          {isPlaying && waiting === 'load' ? (
+            <ActivityIndicator size="large" color={color.accentFg} />
+          ) : isPlaying ? (
             <Pause size={30} color={color.accentFg} fill={color.accentFg} />
           ) : (
             <Play size={30} color={color.accentFg} fill={color.accentFg} style={{ marginLeft: 3 }} />
@@ -272,7 +248,7 @@ function fmt(sec: number): string {
 const useStyles = themed((color) => ({
   glow: { ...StyleSheet.absoluteFill, opacity: 0.4 },
   topBar: {
-    height: 56,
+    height: PLAYER_BAR_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

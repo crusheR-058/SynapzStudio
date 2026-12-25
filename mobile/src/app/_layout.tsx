@@ -20,7 +20,7 @@ import { HistoryProvider } from '../lib/history'
 import { PlaylistsProvider } from '../lib/playlists'
 import { SongLight, useColor } from '../lib/songLight'
 import { AudioHost } from '../lib/AudioHost'
-import { VideoHost, VideoSlotProvider } from '../lib/VideoHost'
+import { VideoHost } from '../lib/VideoHost'
 import { MiniPlayer } from '../ui/MiniPlayer'
 import { RoomOverlay } from '../ui/RoomOverlay'
 import { font } from '../ui/theme'
@@ -57,7 +57,6 @@ export default function RootLayout() {
               <ListenProvider>
               <HistoryProvider>
               <SongLight>
-              <VideoSlotProvider>
               <AudioHost />
               <StatusBar style="light" />
               <Screens />
@@ -65,7 +64,6 @@ export default function RootLayout() {
               <MiniPlayer />
               <VideoHost />
               <RoomOverlay />
-              </VideoSlotProvider>
               </SongLight>
               </HistoryProvider>
               </ListenProvider>
@@ -90,7 +88,7 @@ function Screens() {
       <Stack.Screen name="(tabs)" />
       {/* A pushed screen that slides up, NOT a native modal. A modal is
           presented in its own container, which would put it above the
-          root-level VideoHost and hide the expanded video behind it.
+          root-level VideoHost and hide YouTube's ad behind it.
           Same gesture and feel, predictable z-order. The room's emojis float
           over it at the root too. */}
       <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
