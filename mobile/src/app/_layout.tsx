@@ -22,6 +22,7 @@ import { SongLight, useColor } from '../lib/songLight'
 import { AudioHost } from '../lib/AudioHost'
 import { VideoHost, VideoSlotProvider } from '../lib/VideoHost'
 import { MiniPlayer } from '../ui/MiniPlayer'
+import { RoomOverlay } from '../ui/RoomOverlay'
 import { font } from '../ui/theme'
 
 SplashScreen.preventAutoHideAsync().catch(() => {})
@@ -63,6 +64,7 @@ export default function RootLayout() {
               {/* Above the navigator so they survive every screen change. */}
               <MiniPlayer />
               <VideoHost />
+              <RoomOverlay />
               </VideoSlotProvider>
               </SongLight>
               </HistoryProvider>
@@ -89,14 +91,12 @@ function Screens() {
       {/* A pushed screen that slides up, NOT a native modal. A modal is
           presented in its own container, which would put it above the
           root-level VideoHost and hide the expanded video behind it.
-          Same gesture and feel, predictable z-order. */}
+          Same gesture and feel, predictable z-order. The room's emojis float
+          over it at the root too. */}
       <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="listen/index" options={{ animation: 'slide_from_bottom' }} />
       <Stack.Screen
         name="queue"
-        options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-      />
-      <Stack.Screen
-        name="listen/index"
         options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
       />
       {/* Deep-link landings. Not modals: they can be the first screen

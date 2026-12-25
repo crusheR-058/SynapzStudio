@@ -6,8 +6,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronUp, ListPlus, MessageCircle, Search as SearchIcon, Send, X } from 'lucide-react'
 import { Cover } from '../App'
-import { REACTIONS, useListen } from '../listen'
+import { useListen } from '../listen'
 import { searchTracks } from '../../lib/audius'
+import { MAX_TEXT, REACTIONS } from '../../lib/listen'
 import { searchYT } from '../../lib/youtube'
 import type { Track } from '../../lib/types'
 import { songName } from '../../lib/songname'
@@ -43,7 +44,7 @@ export function ReactionOverlay() {
           className="reactions__item"
           key={r.key}
           // Spread across the width by key so a burst doesn't stack in one column.
-          style={{ left: `${12 + ((r.key * 37) % 76)}%` }}
+          style={{ left: `${12 + ((r.key * 29) % 76)}%` }}
         >
           <span className="reactions__emoji">{r.emoji}</span>
           <span className="reactions__name">{r.name}</span>
@@ -102,7 +103,7 @@ function Chat() {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
           }}
           placeholder="Message the room"
-          maxLength={300}
+          maxLength={MAX_TEXT}
         />
         <button onClick={submit} disabled={!text.trim()} aria-label="Send">
           <Send size={15} />

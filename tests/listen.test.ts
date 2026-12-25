@@ -1,6 +1,6 @@
 import test, { afterEach, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostRoom, joinRoom, parseTick } from '../core/listen'
+import { hostRoom, joinRoom, parseChat, parseReaction, parseTick } from '../core/listen'
 import { fakeSupabase, OFFLINE, song, type Query, type Reply } from './fakeSupabase'
 
 const HOST = 'host-id'
@@ -62,6 +62,27 @@ test('a tick is only believed when it is well formed', () => {
   assert.equal(parseTick('x'), null)
   const t = parseTick({ track: null, positionSec: '0);alert(1);(0', isPlaying: 'yes', rate: 99 })
   assert.deepEqual(t, { track: null, positionSec: 0, isPlaying: false, rate: 4 })
+})
+
+test('what people send is shown under the name they joined with, or not at all', () => {
+  const here = [{ userId: 'a', name: 'Asha', isHost: true }]
+  const chat = (p: unknown) => {
+    const m = parseChat(p, here)
+    return m && [m.name, m.text]
+  }
+  assert.deepEqual(chat({ userId: 'a', name: 'Someone else', text: ' hi ' }), ['Asha', 'hi'])
+  assert.deepEqual(chat({ userId: 'b', name: 'B'.repeat(50), text: 'x'.repeat(400) }), [
+    'B'.repeat(40),
+    'x'.repeat(300),
+  ])
+  for (const bad of [null, {}, { userId: 'a', text: '  ' }, { text: 'hi' }]) assert.equal(chat(bad), null)
+
+  assert.deepEqual(parseReaction({ userId: 'a', emoji: '🔥' }, here), {
+    userId: 'a',
+    name: 'Asha',
+    emoji: '🔥',
+  })
+  assert.equal(parseReaction({ userId: 'a', emoji: 'a word' }, here), null)
 })
 
 test('the stale join position is corrected by the first live tick', async () => {

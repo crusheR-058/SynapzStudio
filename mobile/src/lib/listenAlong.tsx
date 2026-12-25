@@ -3,6 +3,9 @@
 // whole reason core is shared rather than copied, since a field of drift between
 // clients desyncs playback silently.
 //
+// Chat and reactions come over the same channel. They are kept in memory for as long
+// as the session lasts, and no longer.
+//
 // The host publishes its player state on a heartbeat; a guest hands the engine a
 // GuestControls object and lets it drive the local player. Refs mirror the
 // player state because the engine calls these from timers that would otherwise
@@ -19,13 +22,21 @@ import {
   type ReactNode,
 } from 'react'
 import { Alert } from 'react-native'
+import { uuid } from '@core/id'
 import {
+  MAX_CHAT,
+  MAX_TEXT,
   hostRoom,
   joinRoom,
+  parseChat,
+  parseReaction,
   peekRoom,
   roomUrl,
+  type ChatMessage,
   type GuestSession,
   type HostSession,
+  type Reaction,
+  type RoomEvents,
   type RoomMember,
   type RoomPreview,
 } from '@core/listen'
@@ -34,6 +45,12 @@ import { useAuth } from './auth'
 import { usePlayer, usePosition } from './player'
 
 type Mode = 'idle' | 'hosting' | 'guest'
+
+/** How long an emoji floats, and how long a message shows over other screens. */
+export const REACTION_MS = 2600
+const NEWS_MS = 5000
+
+export type LiveReaction = Reaction & { key: number }
 
 interface ListenApi {
   mode: Mode
@@ -49,6 +66,13 @@ interface ListenApi {
   join: (code: string, signal?: AbortSignal) => Promise<void>
   peek: (code: string) => Promise<RoomPreview | null>
   leave: () => Promise<void>
+  messages: ChatMessage[]
+  /** Someone else's message, for the moment after it came in. */
+  news: ChatMessage | null
+  /** False when it could not be delivered. */
+  sendChat: (text: string) => Promise<boolean>
+  reactions: LiveReaction[]
+  sendReaction: (emoji: string) => void
 }
 
 const Ctx = createContext<ListenApi | null>(null)
@@ -69,6 +93,10 @@ export function ListenProvider({ children }: { children: ReactNode }) {
   const [members, setMembers] = useState<RoomMember[]>([])
   const [unshared, setUnshared] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [news, setNews] = useState<ChatMessage | null>(null)
+  const [reactions, setReactions] = useState<LiveReaction[]>([])
+  const reactionKey = useRef(0)
 
   const hostRef = useRef<HostSession | null>(null)
   const guestRef = useRef<GuestSession | null>(null)
@@ -101,6 +129,38 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id)
   }, [mode])
 
+  const addMessage = useCallback(
+    (m: ChatMessage) => setMessages((list) => [...list, m].slice(-MAX_CHAT)),
+    [],
+  )
+
+  const showReaction = useCallback((r: Reaction) => {
+    const key = ++reactionKey.current
+    setReactions((list) => [...list.slice(-11), { ...r, key }])
+    setTimeout(() => setReactions((list) => list.filter((x) => x.key !== key)), REACTION_MS)
+  }, [])
+
+  /** Follow who is in a session, and what they say. */
+  const attend = useCallback(
+    (session: RoomEvents & Pick<HostSession, 'onMembers'>) => {
+      let here: RoomMember[] = []
+      session.onMembers((list) => setMembers((here = list)))
+      session.onEvent((event, payload) => {
+        if (event === 'chat') {
+          const message = parseChat(payload, here)
+          if (!message) return
+          addMessage(message)
+          setNews(message)
+          setTimeout(() => setNews((now) => (now === message ? null : now)), NEWS_MS)
+        } else if (event === 'react') {
+          const reaction = parseReaction(payload, here)
+          if (reaction) showReaction(reaction)
+        }
+      })
+    },
+    [addMessage, showReaction],
+  )
+
   // The screen lets go at once; the goodbye to the server can take its time.
   const leave = useCallback(async () => {
     turn.current++
@@ -113,6 +173,9 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     setHostName(null)
     setMembers([])
     setUnshared(false)
+    setMessages([])
+    setNews(null)
+    setReactions([])
     await Promise.allSettled(sessions)
   }, [])
 
@@ -128,14 +191,14 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       if (mine !== turn.current) return void session?.close()
       if (!session) throw new Error('Could not create the room')
       hostRef.current = session
-      session.onMembers(setMembers)
+      attend(session)
       setMode('hosting')
       setCode(session.room.code)
       setHostName(name)
     } finally {
       setBusy(false)
     }
-  }, [leave])
+  }, [leave, attend])
 
   const join = useCallback(
     async (roomCode: string, signal?: AbortSignal) => {
@@ -176,7 +239,7 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         }
         joined = true
         guestRef.current = session
-        session.onMembers(setMembers)
+        attend(session)
         session.onHostState((s) => setUnshared(!s.track && s.isPlaying))
         session.onEnded(() => {
           void leave()
@@ -189,7 +252,34 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         setBusy(false)
       }
     },
-    [leave],
+    [leave, attend],
+  )
+
+  // Nothing sent comes back to its sender, so both are shown here at once.
+  const sendChat = useCallback(
+    async (raw: string) => {
+      const session = hostRef.current ?? guestRef.current
+      const text = raw.trim().slice(0, MAX_TEXT)
+      if (!session || !text) return false
+      const name = me.current?.name ?? ''
+      const mine = { id: uuid(), userId: session.userId, name, text, at: Date.now() }
+      addMessage(mine)
+      const sent = await session.send('chat', mine)
+      if (!sent) setMessages((list) => list.filter((m) => m !== mine))
+      return sent
+    },
+    [addMessage],
+  )
+
+  const sendReaction = useCallback(
+    (emoji: string) => {
+      const session = hostRef.current ?? guestRef.current
+      if (!session) return
+      const mine = { userId: session.userId, name: me.current?.name ?? '', emoji }
+      void session.send('react', mine)
+      showReaction(mine)
+    },
+    [showReaction],
   )
 
   // On sign-out there is nobody left in the room, and no button to leave it. The
@@ -213,8 +303,29 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       join,
       peek,
       leave,
+      messages,
+      news,
+      sendChat,
+      reactions,
+      sendReaction,
     }),
-    [mode, code, hostName, members, busy, unshared, host, join, peek, leave],
+    [
+      mode,
+      code,
+      hostName,
+      members,
+      busy,
+      unshared,
+      host,
+      join,
+      peek,
+      leave,
+      messages,
+      news,
+      sendChat,
+      reactions,
+      sendReaction,
+    ],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

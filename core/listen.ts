@@ -34,7 +34,7 @@ import type { Track } from './types'
 import { sb, currentUserId } from './supabase'
 import { env } from './config'
 import { cleanTrack } from './track'
-import { randomBytes } from './id'
+import { randomBytes, uuid } from './id'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
 /** Where a shared room link points. Set per platform via configure(). */
@@ -158,6 +158,35 @@ export interface SongRequest {
   name: string
   /** User ids that voted for it — the requester counts as the first vote. */
   votes: string[]
+}
+
+/** The reactions a room offers. Incoming ones outside this set are dropped. */
+export const REACTIONS = ['🔥', '❤️', '😂', '👏', '🎉', '😮']
+/** The longest message, in characters. */
+export const MAX_TEXT = 300
+/** How many messages a listener keeps. */
+export const MAX_CHAT = 200
+
+/** Who sent this. A member is shown under the name they joined with, whatever a message says. */
+export function senderOf(p: Record<string, unknown>, members: RoomMember[]) {
+  const userId = String(p.userId || '')
+  const name = members.find((m) => m.userId === userId)?.name
+  return { userId, name: name ?? String(p.name || 'Listener').slice(0, 40) }
+}
+
+/** A chat message as it came off the wire, or null when there is nothing in it to show. */
+export function parseChat(raw: unknown, members: RoomMember[]): ChatMessage | null {
+  const p = (raw ?? {}) as Record<string, unknown>
+  const from = senderOf(p, members)
+  const text = String(p.text || '').trim().slice(0, MAX_TEXT)
+  return text && from.userId ? { ...from, id: uuid(), text, at: Date.now() } : null
+}
+
+/** A reaction as it came off the wire, or null when it isn't one of ours. */
+export function parseReaction(raw: unknown, members: RoomMember[]): Reaction | null {
+  const p = (raw ?? {}) as Record<string, unknown>
+  const emoji = String(p.emoji || '')
+  return REACTIONS.includes(emoji) ? { ...senderOf(p, members), emoji } : null
 }
 
 type RoomEventHandler = (event: RoomEventName, payload: unknown) => void

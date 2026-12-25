@@ -81,6 +81,9 @@ Data types to declare:
   *Account management*. Optional (the app works signed out).
 - **App activity → Other user-generated content** (playlists, likes, history) —
   collected, not shared. Purpose: *App functionality*. Optional.
+- **Messages → Other in-app messages** (what people write in a Listen Along room) —
+  collected, not shared, deleted within a few days. Purpose: *App functionality*.
+  Optional.
 
 Declare nothing else. The app requests no location, contacts, photos,
 microphone, files or advertising ID.
@@ -91,7 +94,8 @@ microphone, files or advertising ID.
 
 Answer the questionnaire honestly: no violence, no sexual content, no gambling.
 The one thing to flag is **user-generated content / user interaction**, because
-Listen Along room names carry a host's display name. Expect *Teen* or *Everyone*.
+people in a Listen Along room see each other's names and can write to each other.
+Expect *Teen* or *Everyone*.
 
 ## Screenshots
 

@@ -25,10 +25,16 @@ import {
 import { usePlayer } from './player'
 import { useAuth } from './auth'
 import {
+  MAX_CHAT,
+  MAX_TEXT,
+  REACTIONS,
   hostRoom,
   joinRoom,
+  parseChat,
+  parseReaction,
   peekRoom,
   roomUrl,
+  senderOf,
   type GuestControls,
   type HostSession,
   type GuestSession,
@@ -44,12 +50,7 @@ import { setListenRoom } from '../lib/discord'
 import { cleanTrack } from '../../core/track'
 import type { Track } from '../lib/types'
 
-/** The reactions a room offers. Incoming ones outside this set are dropped. */
-export const REACTIONS = ['🔥', '❤️', '😂', '👏', '🎉', '😮']
-
-const MAX_CHAT = 200
 const MAX_REQUESTS = 30
-const MAX_TEXT = 300
 
 export type LiveReaction = Reaction & { key: number }
 
@@ -216,18 +217,14 @@ export function ListenProvider({ children }: { children: ReactNode }) {
       setMyId(session.userId)
       session.onEvent((event: RoomEventName, payload: unknown) => {
         const p = (payload ?? {}) as Record<string, unknown>
-        const from = String(p.userId || '')
-        const name =
-          membersRef.current.find((m) => m.userId === from)?.name ??
-          String(p.name || 'Listener').slice(0, 40)
+        const { userId: from, name } = senderOf(p, membersRef.current)
 
         if (event === 'chat') {
-          const text = String(p.text || '').trim().slice(0, MAX_TEXT)
-          if (!text || !from) return
-          addMessage({ id: newId(), userId: from, name, text, at: Date.now() }, false)
+          const message = parseChat(p, membersRef.current)
+          if (message) addMessage(message, false)
         } else if (event === 'react') {
-          const emoji = String(p.emoji || '')
-          if (REACTIONS.includes(emoji)) showReaction({ userId: from, name, emoji })
+          const reaction = parseReaction(p, membersRef.current)
+          if (reaction) showReaction(reaction)
         } else if (event === 'requests') {
           // Only a guest takes the list from the wire; the host owns it.
           if (isHost || !Array.isArray(p.list)) return
