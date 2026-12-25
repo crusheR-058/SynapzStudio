@@ -145,6 +145,12 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     setMembers(list)
   }, [])
 
+  const setPanelOpen = useCallback((open: boolean) => {
+    panelOpenRef.current = open
+    setPanelOpenState(open)
+    if (open) setUnread(0)
+  }, [])
+
   const events = () => hostRef.current ?? guestRef.current
 
   // Live mirrors of player state for the engine (see file header).
@@ -336,9 +342,10 @@ export function ListenProvider({ children }: { children: ReactNode }) {
         void teardown()
       })
       setRoom(session.room)
+      setPanelOpen(true) // closed, it would show what the host writes only as a number
       return true
     },
-    [user, displayName, teardown, bindEvents, onMembers],
+    [user, displayName, teardown, bindEvents, onMembers, setPanelOpen],
   )
 
   // A room belongs to the account it was opened with. Signing out ends it, even
@@ -380,12 +387,6 @@ export function ListenProvider({ children }: { children: ReactNode }) {
     if (!room?.isHost || !requestsRef.current.length) return
     void hostRef.current?.send('requests', { list: requestsRef.current })
   }, [room?.isHost, members.length])
-
-  const setPanelOpen = useCallback((open: boolean) => {
-    panelOpenRef.current = open
-    setPanelOpenState(open)
-    if (open) setUnread(0)
-  }, [])
 
   /** Send to the room, and say so when it did not get through. */
   const deliver = useCallback(async (event: RoomEventName, payload: unknown): Promise<boolean> => {

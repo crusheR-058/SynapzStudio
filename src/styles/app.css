@@ -5522,9 +5522,12 @@ html[data-vibe]:not([data-vibe='off']) .nowfs__glow {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .room,
-  .reactions__item {
+  .room {
     animation-duration: 0.01s;
+  }
+  /* Not sped up as well: it ends invisible. It stands still until it is taken away. */
+  .reactions__item {
+    animation: none;
   }
 }
 
